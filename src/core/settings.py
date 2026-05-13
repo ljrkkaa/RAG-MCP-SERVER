@@ -175,6 +175,7 @@ class IngestionSettings:
     batch_size: int
     chunk_refiner: Optional[Dict[str, Any]] = None  # 动态配置
     metadata_enricher: Optional[Dict[str, Any]] = None  # 动态配置
+    semantic_chunking: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,9 @@ class Settings:
         ingestion_settings = None
         if "ingestion" in data:
             ingestion = _require_mapping(data, "ingestion", "settings")
+            semantic_chunking = ingestion.get("semantic_chunking")
+            if semantic_chunking is not None and not isinstance(semantic_chunking, dict):
+                raise SettingsError("Expected mapping for field: ingestion.semantic_chunking")
             ingestion_settings = IngestionSettings(
                 chunk_size=_require_int(ingestion, "chunk_size", "ingestion"),
                 chunk_overlap=_require_int(ingestion, "chunk_overlap", "ingestion"),
@@ -212,6 +216,7 @@ class Settings:
                 batch_size=_require_int(ingestion, "batch_size", "ingestion"),
                 chunk_refiner=ingestion.get("chunk_refiner"),  # 可选配置
                 metadata_enricher=ingestion.get("metadata_enricher"),  # 可选配置
+                semantic_chunking=semantic_chunking,
             )
 
         vision_llm_settings = None

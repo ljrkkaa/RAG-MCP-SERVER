@@ -111,3 +111,116 @@ def test_missing_required_field_raises_error(tmp_path: Path) -> None:
 
     with pytest.raises(SettingsError, match="embedding.provider"):
         load_settings(settings_path)
+
+
+def test_load_settings_with_semantic_chunking_block(tmp_path: Path) -> None:
+    config = """
+    llm:
+      provider: openai
+      model: gpt-4o-mini
+      temperature: 0.0
+      max_tokens: 1024
+    embedding:
+      provider: openai
+      model: text-embedding-3-small
+      dimensions: 1536
+    vector_store:
+      provider: chroma
+      persist_directory: ./data/db/chroma
+      collection_name: knowledge_hub
+    retrieval:
+      dense_top_k: 20
+      sparse_top_k: 20
+      fusion_top_k: 10
+      rrf_k: 60
+    rerank:
+      enabled: false
+      provider: none
+      model: cross-encoder/ms-marco-MiniLM-L-6-v2
+      top_k: 5
+    evaluation:
+      enabled: false
+      provider: custom
+      metrics:
+        - hit_rate
+        - mrr
+    observability:
+      log_level: INFO
+      trace_enabled: true
+      trace_file: ./logs/traces.jsonl
+      structured_logging: true
+    ingestion:
+      chunk_size: 1000
+      chunk_overlap: 200
+      splitter: recursive
+      batch_size: 100
+      semantic_chunking:
+        buffer_size: 2
+        breakpoint_threshold_type: percentile
+        breakpoint_threshold_amount: 82
+        min_chunk_sentences: 3
+    """
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    settings = load_settings(settings_path)
+
+    assert settings.ingestion is not None
+    assert settings.ingestion.semantic_chunking == {
+        "buffer_size": 2,
+        "breakpoint_threshold_type": "percentile",
+        "breakpoint_threshold_amount": 82,
+        "min_chunk_sentences": 3,
+    }
+
+
+def test_load_settings_with_non_mapping_semantic_chunking_raises_error(
+    tmp_path: Path,
+) -> None:
+    config = """
+    llm:
+      provider: openai
+      model: gpt-4o-mini
+      temperature: 0.0
+      max_tokens: 1024
+    embedding:
+      provider: openai
+      model: text-embedding-3-small
+      dimensions: 1536
+    vector_store:
+      provider: chroma
+      persist_directory: ./data/db/chroma
+      collection_name: knowledge_hub
+    retrieval:
+      dense_top_k: 20
+      sparse_top_k: 20
+      fusion_top_k: 10
+      rrf_k: 60
+    rerank:
+      enabled: false
+      provider: none
+      model: cross-encoder/ms-marco-MiniLM-L-6-v2
+      top_k: 5
+    evaluation:
+      enabled: false
+      provider: custom
+      metrics:
+        - hit_rate
+        - mrr
+    observability:
+      log_level: INFO
+      trace_enabled: true
+      trace_file: ./logs/traces.jsonl
+      structured_logging: true
+    ingestion:
+      chunk_size: 1000
+      chunk_overlap: 200
+      splitter: recursive
+      batch_size: 100
+      semantic_chunking: true
+    """
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    with pytest.raises(SettingsError, match="ingestion.semantic_chunking"):
+        load_settings(settings_path)
