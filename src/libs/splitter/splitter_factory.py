@@ -27,6 +27,11 @@ def _register_builtin_providers() -> None:
         SplitterFactory.register_provider("recursive", RecursiveSplitter)
     except ImportError:
         pass  # RecursiveSplitter not available (missing langchain dependency)
+    try:
+        from src.libs.splitter.semantic_splitter import SemanticSplitter
+        SplitterFactory.register_provider("semantic", SemanticSplitter)
+    except ImportError:
+        pass
 
 
 class SplitterFactory:

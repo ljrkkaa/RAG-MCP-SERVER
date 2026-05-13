@@ -16,8 +16,14 @@ try:
 except ImportError:
     RecursiveSplitter = None  # type: ignore[assignment, misc]
 
+try:
+    from src.libs.splitter.semantic_splitter import SemanticSplitter
+except ImportError:
+    SemanticSplitter = None  # type: ignore[assignment, misc]
+
 __all__ = [
     "BaseSplitter",
     "SplitterFactory",
     "RecursiveSplitter",
+    "SemanticSplitter",
 ]
