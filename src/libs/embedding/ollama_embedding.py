@@ -1,8 +1,8 @@
 """Ollama Embedding implementation for local embedding models.
 
 This module provides the Ollama Embedding implementation that works with
-locally running Ollama instances. Ollama enables running embedding models like
-nomic-embed-text, mxbai-embed-large, etc. on local hardware.
+locally running Ollama instances. It prefers Ollama's batch embedding API
+(``/api/embed``) and falls back to the legacy single-prompt API when needed.
 """
 
 from __future__ import annotations
@@ -43,6 +43,9 @@ class OllamaEmbedding(BaseEmbedding):
     DEFAULT_BASE_URL = "http://localhost:11434"
     DEFAULT_TIMEOUT = 120.0  # Longer timeout for local inference
     DEFAULT_DIMENSION = 768  # Common dimension for local embedding models
+    DEFAULT_BATCH_SIZE = 32
+    BATCH_ENDPOINT = "/api/embed"
+    LEGACY_ENDPOINT = "/api/embeddings"
     
     def __init__(
         self,
@@ -76,6 +79,14 @@ class OllamaEmbedding(BaseEmbedding):
         
         # Dimension: settings > default
         self.dimension = getattr(settings.embedding, 'dimensions', self.DEFAULT_DIMENSION)
+
+        ingestion_settings = getattr(settings, "ingestion", None)
+        configured_batch_size = getattr(ingestion_settings, "batch_size", self.DEFAULT_BATCH_SIZE)
+        self.batch_size = (
+            configured_batch_size
+            if isinstance(configured_batch_size, int) and configured_batch_size > 0
+            else self.DEFAULT_BATCH_SIZE
+        )
         
         # Store any additional kwargs for future use
         self._extra_config = kwargs
@@ -116,64 +127,101 @@ class OllamaEmbedding(BaseEmbedding):
                 "Install with: pip install httpx"
             ) from e
         
-        # Prepare API request
-        url = f"{self.base_url}/api/embeddings"
-        
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                try:
+                    return self._embed_with_batch_api(client, texts)
+                except httpx.HTTPStatusError as e:
+                    if self._should_fallback_to_legacy(e):
+                        return self._embed_with_legacy_api(client, texts)
+                    raise
+        except OllamaEmbeddingError:
+            raise
+        except httpx.HTTPStatusError as e:
+            raise OllamaEmbeddingError(
+                f"Ollama API request failed with status {e.response.status_code}. "
+                f"Ensure Ollama is running and model '{self.model}' is available."
+            ) from e
+        except httpx.ConnectError as e:
+            raise OllamaEmbeddingError(
+                f"Failed to connect to Ollama server at {self.base_url}. "
+                f"Ensure Ollama is running (try: ollama serve)"
+            ) from e
+        except httpx.TimeoutException as e:
+            raise OllamaEmbeddingError(
+                f"Ollama API request timed out after {self.timeout}s. "
+                f"The model may be loading or the request is too large."
+            ) from e
+        except httpx.RequestError as e:
+            raise OllamaEmbeddingError(
+                f"Ollama API request failed: {str(e)}"
+            ) from e
+        except (KeyError, ValueError, TypeError) as e:
+            raise OllamaEmbeddingError(
+                f"Failed to parse Ollama API response: {str(e)}"
+            ) from e
+
+    def _embed_with_batch_api(self, client: Any, texts: List[str]) -> List[List[float]]:
+        """Embed texts with Ollama's batch endpoint."""
+        url = f"{self.base_url}{self.BATCH_ENDPOINT}"
         embeddings: List[List[float]] = []
-        
-        # Process each text individually (Ollama API expects single prompt)
-        for text in texts:
-            payload = {
-                "model": self.model,
-                "prompt": text,
-            }
-            
-            try:
-                with httpx.Client(timeout=self.timeout) as client:
-                    response = client.post(url, json=payload)
-                    response.raise_for_status()
-                    
-                    result = response.json()
-                    
-                    # Extract embedding from response
-                    if "embedding" not in result:
-                        raise OllamaEmbeddingError(
-                            f"Unexpected response format from Ollama API. "
-                            f"Expected 'embedding' field but got: {list(result.keys())}"
-                        )
-                    
-                    embeddings.append(result["embedding"])
-                    
-            except httpx.HTTPStatusError as e:
-                # HTTP error (4xx, 5xx)
+
+        for batch_start in range(0, len(texts), self.batch_size):
+            batch = texts[batch_start:batch_start + self.batch_size]
+            response = client.post(
+                url,
+                json={
+                    "model": self.model,
+                    "input": batch,
+                },
+            )
+            response.raise_for_status()
+
+            result = response.json()
+            batch_embeddings = result.get("embeddings")
+            if not isinstance(batch_embeddings, list):
                 raise OllamaEmbeddingError(
-                    f"Ollama API request failed with status {e.response.status_code}. "
-                    f"Ensure Ollama is running and model '{self.model}' is available."
-                ) from e
-            except httpx.ConnectError as e:
-                # Connection error (server not reachable)
+                    f"Unexpected response format from Ollama API. "
+                    f"Expected 'embeddings' field but got: {list(result.keys())}"
+                )
+            if len(batch_embeddings) != len(batch):
                 raise OllamaEmbeddingError(
-                    f"Failed to connect to Ollama server at {self.base_url}. "
-                    f"Ensure Ollama is running (try: ollama serve)"
-                ) from e
-            except httpx.TimeoutException as e:
-                # Request timeout
-                raise OllamaEmbeddingError(
-                    f"Ollama API request timed out after {self.timeout}s. "
-                    f"The model may be loading or the request is too large."
-                ) from e
-            except httpx.RequestError as e:
-                # Other request errors
-                raise OllamaEmbeddingError(
-                    f"Ollama API request failed: {str(e)}"
-                ) from e
-            except (KeyError, ValueError, TypeError) as e:
-                # JSON parsing or data extraction error
-                raise OllamaEmbeddingError(
-                    f"Failed to parse Ollama API response: {str(e)}"
-                ) from e
-        
+                    "Ollama batch embedding count mismatch: "
+                    f"expected {len(batch)}, got {len(batch_embeddings)}"
+                )
+            embeddings.extend(batch_embeddings)
+
         return embeddings
+
+    def _embed_with_legacy_api(self, client: Any, texts: List[str]) -> List[List[float]]:
+        """Fallback for older Ollama versions that only expose /api/embeddings."""
+        url = f"{self.base_url}{self.LEGACY_ENDPOINT}"
+        embeddings: List[List[float]] = []
+
+        for text in texts:
+            response = client.post(
+                url,
+                json={
+                    "model": self.model,
+                    "prompt": text,
+                },
+            )
+            response.raise_for_status()
+
+            result = response.json()
+            if "embedding" not in result:
+                raise OllamaEmbeddingError(
+                    f"Unexpected response format from Ollama API. "
+                    f"Expected 'embedding' field but got: {list(result.keys())}"
+                )
+            embeddings.append(result["embedding"])
+
+        return embeddings
+
+    def _should_fallback_to_legacy(self, error: Any) -> bool:
+        """Detect older Ollama servers that do not support /api/embed yet."""
+        status_code = getattr(error.response, "status_code", None)
+        return status_code in {404, 405, 501}
     
     def get_dimension(self) -> int:
         """Get the dimensionality of embeddings produced by this provider.

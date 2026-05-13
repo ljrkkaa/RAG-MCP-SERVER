@@ -90,7 +90,7 @@ class TestOllamaEmbedding:
     
     @patch('httpx.Client')
     def test_embed_single_text(
-        self, 
+        self,
         mock_client_class: Mock,
         mock_settings_ollama: Any,
         mock_ollama_response: dict[str, Any],
@@ -98,9 +98,11 @@ class TestOllamaEmbedding:
         """Test embedding a single text."""
         # Setup mock HTTP response
         mock_response = Mock()
-        mock_response.json.return_value = mock_ollama_response
+        mock_response.json.return_value = {
+            "embeddings": [mock_ollama_response["embedding"]],
+        }
         mock_response.raise_for_status.return_value = None
-        
+
         # Setup mock client
         mock_client_class.return_value.__enter__.return_value.post.return_value = mock_response
         
@@ -111,34 +113,31 @@ class TestOllamaEmbedding:
         # Assert
         assert len(result) == 1
         assert result[0] == mock_ollama_response["embedding"]
-        
+
         # Verify API call
         mock_client_class.return_value.__enter__.return_value.post.assert_called_once()
         call_args = mock_client_class.return_value.__enter__.return_value.post.call_args
-        assert call_args[0][0] == f"{embedding.base_url}/api/embeddings"
+        assert call_args[0][0] == f"{embedding.base_url}/api/embed"
         assert call_args[1]["json"]["model"] == "nomic-embed-text"
-        assert call_args[1]["json"]["prompt"] == "hello world"
+        assert call_args[1]["json"]["input"] == ["hello world"]
     
     @patch('httpx.Client')
     def test_embed_multiple_texts(
-        self, 
+        self,
         mock_client_class: Mock,
         mock_settings_ollama: Any,
     ) -> None:
         """Test embedding multiple texts (batch processing)."""
-        # Setup mock HTTP client with different embeddings for each text
-        def create_response(url, json) -> Mock:
-            response = Mock()
-            # Return different embeddings based on prompt
-            if "hello" in json["prompt"]:
-                response.json.return_value = {"embedding": [0.1, 0.2, 0.3]}
-            else:
-                response.json.return_value = {"embedding": [0.4, 0.5, 0.6]}
-            response.raise_for_status.return_value = None
-            return response
-        
-        mock_client_class.return_value.__enter__.return_value.post.side_effect = create_response
-        
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "embeddings": [
+                [0.1, 0.2, 0.3],
+                [0.4, 0.5, 0.6],
+            ]
+        }
+        mock_response.raise_for_status.return_value = None
+        mock_client_class.return_value.__enter__.return_value.post.return_value = mock_response
+
         # Execute
         embedding = OllamaEmbedding(mock_settings_ollama)
         result = embedding.embed(["hello world", "test"])
@@ -147,9 +146,48 @@ class TestOllamaEmbedding:
         assert len(result) == 2
         assert result[0] == [0.1, 0.2, 0.3]
         assert result[1] == [0.4, 0.5, 0.6]
-        
-        # Verify API called twice (once per text)
-        assert mock_client_class.return_value.__enter__.return_value.post.call_count == 2
+
+        # Verify API called once with the whole batch
+        mock_client_class.return_value.__enter__.return_value.post.assert_called_once()
+        call_args = mock_client_class.return_value.__enter__.return_value.post.call_args
+        assert call_args[0][0] == f"{embedding.base_url}/api/embed"
+        assert call_args[1]["json"]["input"] == ["hello world", "test"]
+
+    @patch('httpx.Client')
+    def test_embed_falls_back_to_legacy_endpoint_when_batch_api_missing(
+        self,
+        mock_client_class: Mock,
+        mock_settings_ollama: Any,
+    ) -> None:
+        """Older Ollama servers should still work via the legacy endpoint."""
+        client = mock_client_class.return_value.__enter__.return_value
+
+        missing_batch = Mock()
+        missing_batch.status_code = 404
+        missing_batch.raise_for_status.side_effect = __import__('httpx').HTTPStatusError(
+            "Not Found", request=Mock(), response=missing_batch
+        )
+
+        first_legacy = Mock()
+        first_legacy.json.return_value = {"embedding": [0.1, 0.2, 0.3]}
+        first_legacy.raise_for_status.return_value = None
+
+        second_legacy = Mock()
+        second_legacy.json.return_value = {"embedding": [0.4, 0.5, 0.6]}
+        second_legacy.raise_for_status.return_value = None
+
+        client.post.side_effect = [missing_batch, first_legacy, second_legacy]
+
+        embedding = OllamaEmbedding(mock_settings_ollama)
+        result = embedding.embed(["hello world", "test"])
+
+        assert result == [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+        assert client.post.call_count == 3
+        assert client.post.call_args_list[0][0][0] == f"{embedding.base_url}/api/embed"
+        assert client.post.call_args_list[1][0][0] == f"{embedding.base_url}/api/embeddings"
+        assert client.post.call_args_list[2][0][0] == f"{embedding.base_url}/api/embeddings"
+        assert client.post.call_args_list[1][1]["json"]["prompt"] == "hello world"
+        assert client.post.call_args_list[2][1]["json"]["prompt"] == "test"
     
     def test_embed_empty_list(self, mock_settings_ollama: Any) -> None:
         """Test that embedding empty list raises ValueError."""
@@ -236,7 +274,7 @@ class TestOllamaEmbedding:
         mock_client_class: Mock,
         mock_settings_ollama: Any,
     ) -> None:
-        """Test handling of response missing 'embedding' field."""
+        """Test handling of response missing 'embeddings' field."""
         # Setup mock with invalid response format
         mock_response = Mock()
         mock_response.json.return_value = {"wrong_field": "data"}
@@ -246,7 +284,7 @@ class TestOllamaEmbedding:
         
         # Execute and assert
         embedding = OllamaEmbedding(mock_settings_ollama)
-        
+
         with pytest.raises(OllamaEmbeddingError, match="Unexpected response format"):
             embedding.embed(["test"])
     

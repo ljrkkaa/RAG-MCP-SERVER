@@ -19,22 +19,16 @@ llm:
 # Embedding Configuration
 # =============================================================================
 embedding:
-  provider: "openai"  # Options: openai, azure, ollama
-  model: "text-embedding-ada-002"
-  dimensions: 1536  # text-embedding-ada-002 固定维度 (不传递给API, 仅用于验证)
-  # Azure-compatible settings (azure_endpoint triggers Azure compat mode):
-  azure_endpoint: "https://YOUR_ENDPOINT.openai.azure.com/"
-  deployment_name: "text-embedding-ada-002"
-  api_version: "2024-02-15-preview"
-  api_key: "YOUR_API_KEY_HERE"
-  # OpenAI-specific settings (if provider is openai):
-  # api_key: "YOUR_API_KEY_HERE"
+  provider: "ollama"  # Options: openai, azure, ollama
+  model: "qwen3-embedding:0.6b"
+  dimensions: 1024  # Qwen3-Embedding-0.6B 默认输出维度
+  base_url: "http://localhost:11434"
 
 # =============================================================================
 # Vision LLM Configuration (for Image Captioning)
 # =============================================================================
 vision_llm:
-  enabled: true  # Set to true to enable vision capabilities
+  enabled: false  # 当前仓库未提供 Ollama Vision provider，关闭以避免入库时报错
   provider: "openai"  # Options: openai, azure, ollama
   model: "gpt-4o"  # Options: gpt-4o, gpt-4-vision-preview (OpenAI), llava (Ollama)
   # Azure-compatible settings (azure_endpoint triggers Azure compat mode):
@@ -96,11 +90,18 @@ observability:
 # Ingestion Configuration
 # =============================================================================
 ingestion:
-  chunk_size: 1000
-  chunk_overlap: 200
-  splitter: "recursive"  # Options: recursive, semantic, fixed_length
-  batch_size: 100
-  
+  chunk_size: 1400
+  chunk_overlap: 220
+  splitter: "semantic"  # Options: recursive, semantic, fixed_length
+  batch_size: 64  # Ollama 批量 embedding 批次大小，semantic splitter 也会复用该值
+
+  # Semantic Chunking Configuration
+  semantic_chunking:
+    buffer_size: 2
+    breakpoint_threshold_type: "percentile"
+    breakpoint_threshold_amount: 90
+    min_chunk_sentences: 2
+
   # Chunk Refiner Configuration (C5)
   chunk_refiner:
     use_llm: false  # Set to true to enable LLM-based refinement (requires LLM config)
