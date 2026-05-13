@@ -298,6 +298,27 @@ def test_semantic_splitter_applies_overlap_context(monkeypatch):
     assert chunks[1].startswith("Alpha two.")
 
 
+def test_semantic_splitter_preserves_paragraph_structure_without_semantic_breaks():
+    """Chunks should preserve original paragraph and line structure when kept together."""
+    splitter = SemanticSplitter(
+        settings=create_mock_settings(
+            chunk_size=500,
+            chunk_overlap=0,
+            semantic_chunking={
+                "buffer_size": 1,
+                "breakpoint_threshold_type": "percentile",
+                "breakpoint_threshold_amount": 95,
+                "min_chunk_sentences": 10,
+            },
+        ),
+    )
+    text = "Alpha one.\nAlpha two.\n\nBeta one.\nBeta two."
+
+    chunks = splitter.split_text(text)
+
+    assert chunks == [text]
+
+
 def test_semantic_splitter_rejects_invalid_breakpoint_threshold_type():
     """Unsupported breakpoint_threshold_type should fail validation."""
     settings = create_mock_settings(

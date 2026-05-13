@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -16,6 +17,12 @@ REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 
 # Default absolute path to settings.yaml
 DEFAULT_SETTINGS_PATH: Path = REPO_ROOT / "config" / "settings.yaml"
+SEMANTIC_CHUNKING_BREAKPOINT_TYPES = {
+    "percentile",
+    "standard_deviation",
+    "interquartile",
+    "gradient",
+}
 
 
 def resolve_path(relative: Union[str, Path]) -> Path:
@@ -85,6 +92,82 @@ def _require_list(data: Dict[str, Any], key: str, path: str) -> List[Any]:
     if not isinstance(value, list):
         raise SettingsError(f"Expected list for field: {path}.{key}")
     return value
+
+
+def _is_plain_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_plain_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_semantic_chunking_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    if "buffer_size" in config:
+        value = config["buffer_size"]
+        if not _is_plain_int(value):
+            raise SettingsError(
+                "Expected integer for field: ingestion.semantic_chunking.buffer_size"
+            )
+        if value < 0:
+            raise SettingsError(
+                "Expected integer >= 0 for field: ingestion.semantic_chunking.buffer_size"
+            )
+
+    breakpoint_type = "percentile"
+    if "breakpoint_threshold_type" in config:
+        value = config["breakpoint_threshold_type"]
+        if not isinstance(value, str) or not value.strip():
+            raise SettingsError(
+                "Expected non-empty string for field: "
+                "ingestion.semantic_chunking.breakpoint_threshold_type"
+            )
+        breakpoint_type = value.lower()
+        if breakpoint_type not in SEMANTIC_CHUNKING_BREAKPOINT_TYPES:
+            raise SettingsError(
+                "Unsupported value for field: "
+                "ingestion.semantic_chunking.breakpoint_threshold_type"
+            )
+
+    if "breakpoint_threshold_amount" in config:
+        value = config["breakpoint_threshold_amount"]
+        if not _is_plain_number(value):
+            raise SettingsError(
+                "Expected finite number for field: "
+                "ingestion.semantic_chunking.breakpoint_threshold_amount"
+            )
+
+        amount = float(value)
+        if not math.isfinite(amount):
+            raise SettingsError(
+                "Expected finite number for field: "
+                "ingestion.semantic_chunking.breakpoint_threshold_amount"
+            )
+        if breakpoint_type in {"percentile", "gradient"}:
+            if not 0.0 <= amount <= 100.0:
+                raise SettingsError(
+                    "Expected number between 0 and 100 for field: "
+                    "ingestion.semantic_chunking.breakpoint_threshold_amount"
+                )
+        elif amount < 0.0:
+            raise SettingsError(
+                "Expected number >= 0 for field: "
+                "ingestion.semantic_chunking.breakpoint_threshold_amount"
+            )
+
+    if "min_chunk_sentences" in config:
+        value = config["min_chunk_sentences"]
+        if not _is_plain_int(value):
+            raise SettingsError(
+                "Expected integer for field: ingestion.semantic_chunking.min_chunk_sentences"
+            )
+        if value < 1:
+            raise SettingsError(
+                "Expected integer >= 1 for field: "
+                "ingestion.semantic_chunking.min_chunk_sentences"
+            )
+
+    return config
 
 
 @dataclass(frozen=True)
@@ -209,6 +292,8 @@ class Settings:
             semantic_chunking = ingestion.get("semantic_chunking")
             if semantic_chunking is not None and not isinstance(semantic_chunking, dict):
                 raise SettingsError("Expected mapping for field: ingestion.semantic_chunking")
+            if semantic_chunking is not None:
+                semantic_chunking = _validate_semantic_chunking_config(semantic_chunking)
             ingestion_settings = IngestionSettings(
                 chunk_size=_require_int(ingestion, "chunk_size", "ingestion"),
                 chunk_overlap=_require_int(ingestion, "chunk_overlap", "ingestion"),

@@ -151,7 +151,7 @@ class SemanticSplitter(BaseSplitter):
                 self.validate_chunks(chunks)
                 return chunks
             if len(sentences) < 2 * self.min_chunk_sentences:
-                chunks = self._split_oversized_chunks([" ".join(sentences).strip()])
+                chunks = self._split_oversized_chunks([self._join_sentences(sentences)])
                 chunks = self._apply_overlap(chunks)
                 self.validate_chunks(chunks)
                 return chunks
@@ -184,19 +184,26 @@ class SemanticSplitter(BaseSplitter):
             ) from exc
 
     def _split_sentences(self, text: str) -> List[str]:
-        sentences = [
-            re.sub(r"\s+", " ", sentence).strip()
-            for sentence in self._SENTENCE_RE.findall(text)
-        ]
+        sentences = self._SENTENCE_RE.findall(text)
         sentences = [sentence for sentence in sentences if sentence]
-        return sentences or [re.sub(r"\s+", " ", text).strip()]
+        return sentences or [text.strip()]
+
+    def _normalize_sentence(self, sentence: str) -> str:
+        return re.sub(r"\s+", " ", sentence).strip()
+
+    def _join_sentences(self, sentences: List[str]) -> str:
+        return "".join(sentences).strip()
 
     def _build_context_windows(self, sentences: List[str]) -> List[str]:
         windows: List[str] = []
         for index in range(len(sentences)):
             start = max(0, index - self.buffer_size)
             end = min(len(sentences), index + self.buffer_size + 1)
-            windows.append(" ".join(sentences[start:end]).strip())
+            windows.append(
+                " ".join(
+                    self._normalize_sentence(sentence) for sentence in sentences[start:end]
+                ).strip()
+            )
         return windows
 
     def _get_embedding(self) -> Any:
@@ -290,17 +297,17 @@ class SemanticSplitter(BaseSplitter):
 
     def _merge_sentences(self, sentences: List[str], breakpoints: List[int]) -> List[str]:
         if not breakpoints:
-            return [" ".join(sentences).strip()]
+            return [self._join_sentences(sentences)]
 
         chunks: List[str] = []
         start = 0
         for breakpoint in breakpoints:
-            chunk = " ".join(sentences[start:breakpoint]).strip()
+            chunk = self._join_sentences(sentences[start:breakpoint])
             if chunk:
                 chunks.append(chunk)
             start = breakpoint
 
-        tail = " ".join(sentences[start:]).strip()
+        tail = self._join_sentences(sentences[start:])
         if tail:
             chunks.append(tail)
         return chunks
@@ -323,21 +330,21 @@ class SemanticSplitter(BaseSplitter):
         for sentence in sentences:
             if len(sentence) > self.chunk_size:
                 if current_sentences:
-                    chunks.append(" ".join(current_sentences).strip())
+                    chunks.append(self._join_sentences(current_sentences))
                     current_sentences = []
                 chunks.extend(self._split_oversized_text(sentence))
                 continue
 
             candidate_sentences = current_sentences + [sentence]
-            candidate_text = " ".join(candidate_sentences).strip()
+            candidate_text = self._join_sentences(candidate_sentences)
             if current_sentences and len(candidate_text) > self.chunk_size:
-                chunks.append(" ".join(current_sentences).strip())
+                chunks.append(self._join_sentences(current_sentences))
                 current_sentences = [sentence]
             else:
                 current_sentences = candidate_sentences
 
         if current_sentences:
-            chunks.append(" ".join(current_sentences).strip())
+            chunks.append(self._join_sentences(current_sentences))
 
         return chunks
 
@@ -394,7 +401,7 @@ class SemanticSplitter(BaseSplitter):
         total_length = 0
 
         for sentence in reversed(sentences):
-            added_length = len(sentence) if not selected else len(sentence) + 1
+            added_length = len(sentence) if not selected else len(sentence)
             if selected and total_length + added_length > self.chunk_overlap:
                 break
             if not selected and len(sentence) > self.chunk_overlap:
@@ -403,6 +410,6 @@ class SemanticSplitter(BaseSplitter):
             total_length += added_length
 
         if selected:
-            return " ".join(selected).strip()
+            return self._join_sentences(selected)
 
         return text[-self.chunk_overlap :].strip()
