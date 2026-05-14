@@ -65,24 +65,35 @@ class OpenAILLM(BaseLLM):
         self.default_temperature = settings.llm.temperature
         self.default_max_tokens = settings.llm.max_tokens
         
-        # API key: explicit > settings > env var
+        # API key: explicit > settings > provider-specific env var > OpenAI env var
         self.api_key = (
             api_key
             or getattr(settings.llm, 'api_key', None)
+            or os.environ.get("DASHSCOPE_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
         )
         if not self.api_key:
             raise ValueError(
                 "OpenAI API key not provided. Set in settings.yaml (llm.api_key), "
-                "OPENAI_API_KEY environment variable, or pass api_key parameter."
+                "DASHSCOPE_API_KEY / OPENAI_API_KEY environment variable, "
+                "or pass api_key parameter."
             )
         
         # Azure-compatible mode detection
         azure_endpoint = getattr(settings.llm, 'azure_endpoint', None)
         self.api_version = getattr(settings.llm, 'api_version', None)
         
+        configured_base_url = getattr(settings.llm, 'base_url', None)
+        env_base_url = os.environ.get("DASHSCOPE_BASE_URL")
+
         if base_url:
             self.base_url = base_url
+            self._use_azure_auth = False
+        elif configured_base_url:
+            self.base_url = configured_base_url
+            self._use_azure_auth = False
+        elif env_base_url:
+            self.base_url = env_base_url
             self._use_azure_auth = False
         elif azure_endpoint:
             # Azure-compatible mode: construct deployment-based URL
@@ -218,7 +229,7 @@ class OpenAILLM(BaseLLM):
                 return response.json()
         except httpx.TimeoutException as e:
             raise OpenAILLMError(
-                f"[OpenAI] Request timed out after 60 seconds"
+                "[OpenAI] Request timed out after 60 seconds"
             ) from e
         except httpx.RequestError as e:
             raise OpenAILLMError(

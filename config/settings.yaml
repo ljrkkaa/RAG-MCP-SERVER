@@ -7,11 +7,10 @@
 # =============================================================================
 llm:
   provider: "openai"  # Options: openai, azure, ollama, deepseek
-  model: "gpt-4o"
-  deployment_name: "gpt-4o"
-  azure_endpoint: "https://YOUR_ENDPOINT.openai.azure.com/"
-  api_version: "2024-02-15-preview"
-  api_key: "YOUR_API_KEY_HERE"
+  model: "qwen-plus"
+  deployment_name: "qwen-plus"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: ""  # Prefer DASHSCOPE_API_KEY from the environment.
   temperature: 0.0
   max_tokens: 4096
 
@@ -30,14 +29,10 @@ embedding:
 vision_llm:
   enabled: false  # 当前仓库未提供 Ollama Vision provider，关闭以避免入库时报错
   provider: "openai"  # Options: openai, azure, ollama
-  model: "gpt-4o"  # Options: gpt-4o, gpt-4-vision-preview (OpenAI), llava (Ollama)
-  # Azure-compatible settings (azure_endpoint triggers Azure compat mode):
-  azure_endpoint: "https://YOUR_ENDPOINT.openai.azure.com/"
-  deployment_name: "gpt-4o"
-  api_version: "2024-02-15-preview"
-  api_key: "YOUR_API_KEY_HERE"
-  # Ollama-specific settings (if provider is ollama):
-  # base_url: "http://localhost:11434"
+  model: "qwen-vl-plus"
+  deployment_name: "qwen-vl-plus"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: ""  # Prefer DASHSCOPE_API_KEY from the environment.
   max_image_size: 2048  # Max dimension (width/height) for image compression
 
 # =============================================================================

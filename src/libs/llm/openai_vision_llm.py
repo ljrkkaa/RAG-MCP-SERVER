@@ -92,18 +92,21 @@ class OpenAIVisionLLM(BaseVisionLLM):
         vision_max_size = getattr(vision_settings, 'max_image_size', None) if vision_settings else None
         self.max_image_size = max_image_size or vision_max_size or self.DEFAULT_MAX_IMAGE_SIZE
         
-        # API key: explicit > vision_settings > llm settings > env var
+        # API key: explicit > vision_settings > llm settings > provider-specific env var > OpenAI env var
         self.api_key = api_key
         if not self.api_key and vision_settings:
             self.api_key = getattr(vision_settings, 'api_key', None)
         if not self.api_key:
             self.api_key = getattr(settings.llm, 'api_key', None)
         if not self.api_key:
+            self.api_key = os.environ.get("DASHSCOPE_API_KEY")
+        if not self.api_key:
             self.api_key = os.environ.get("OPENAI_API_KEY")
         if not self.api_key:
             raise ValueError(
                 "OpenAI API key not provided. Set in settings.yaml (vision_llm.api_key), "
-                "OPENAI_API_KEY environment variable, or pass api_key parameter."
+                "DASHSCOPE_API_KEY / OPENAI_API_KEY environment variable, "
+                "or pass api_key parameter."
             )
         
         # Azure-compatible mode detection
@@ -121,8 +124,19 @@ class OpenAIVisionLLM(BaseVisionLLM):
         
         self._use_azure_auth = False
         
+        configured_base_url = None
+        if vision_settings:
+            configured_base_url = getattr(vision_settings, 'base_url', None)
+        if not configured_base_url:
+            configured_base_url = getattr(settings.llm, 'base_url', None)
+        env_base_url = os.environ.get("DASHSCOPE_BASE_URL")
+
         if base_url:
             self.base_url = base_url
+        elif configured_base_url:
+            self.base_url = configured_base_url
+        elif env_base_url:
+            self.base_url = env_base_url
         elif azure_endpoint:
             # Azure-compatible mode
             self.base_url = (
