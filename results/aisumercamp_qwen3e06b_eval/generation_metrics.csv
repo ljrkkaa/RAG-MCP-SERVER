@@ -1,0 +1,2 @@
+experiment,status,sample_count,answer_exact_match,token_f1,rouge_l,citation_correctness,answer_correctness,faithfulness,answer_relevancy
+A06B-G1,completed,118,0.0,0.415747,0.27618,0.542373,3.025424,4.161017,4.330508
