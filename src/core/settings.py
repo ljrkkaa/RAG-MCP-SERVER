@@ -256,6 +256,8 @@ class IngestionSettings:
     chunk_overlap: int
     splitter: str
     batch_size: int
+    loader: str = "pdf"
+    mineru: Optional[Dict[str, Any]] = None
     chunk_refiner: Optional[Dict[str, Any]] = None  # 动态配置
     metadata_enricher: Optional[Dict[str, Any]] = None  # 动态配置
     semantic_chunking: Optional[Dict[str, Any]] = None
@@ -289,6 +291,9 @@ class Settings:
         ingestion_settings = None
         if "ingestion" in data:
             ingestion = _require_mapping(data, "ingestion", "settings")
+            mineru = ingestion.get("mineru")
+            if mineru is not None and not isinstance(mineru, dict):
+                raise SettingsError("Expected mapping for field: ingestion.mineru")
             semantic_chunking = ingestion.get("semantic_chunking")
             if semantic_chunking is not None and not isinstance(semantic_chunking, dict):
                 raise SettingsError("Expected mapping for field: ingestion.semantic_chunking")
@@ -299,6 +304,8 @@ class Settings:
                 chunk_overlap=_require_int(ingestion, "chunk_overlap", "ingestion"),
                 splitter=_require_str(ingestion, "splitter", "ingestion"),
                 batch_size=_require_int(ingestion, "batch_size", "ingestion"),
+                loader=str(ingestion.get("loader", "pdf")),
+                mineru=mineru,
                 chunk_refiner=ingestion.get("chunk_refiner"),  # 可选配置
                 metadata_enricher=ingestion.get("metadata_enricher"),  # 可选配置
                 semantic_chunking=semantic_chunking,

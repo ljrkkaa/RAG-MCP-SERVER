@@ -27,7 +27,7 @@ from src.observability.logger import get_logger
 
 # Libs layer imports
 from src.libs.loader.file_integrity import SQLiteIntegrityChecker
-from src.libs.loader.pdf_loader import PdfLoader
+from src.libs.loader.loader_factory import create_loader
 from src.libs.embedding.embedding_factory import EmbeddingFactory
 from src.libs.vector_store.vector_store_factory import VectorStoreFactory
 
@@ -140,13 +140,10 @@ class IngestionPipeline:
         # Stage 1: File Integrity
         self.integrity_checker = SQLiteIntegrityChecker(db_path=str(resolve_path("data/db/ingestion_history.db")))
         logger.info("  ✓ FileIntegrityChecker initialized")
-        
+
         # Stage 2: Loader
-        self.loader = PdfLoader(
-            extract_images=True,
-            image_storage_dir=str(resolve_path(f"data/images/{collection}"))
-        )
-        logger.info("  ✓ PdfLoader initialized")
+        self.loader = create_loader(settings=settings, collection=collection)
+        logger.info(f"  ✓ {self.loader.__class__.__name__} initialized")
         
         # Stage 3: Chunker
         self.chunker = DocumentChunker(settings)
@@ -213,7 +210,7 @@ class IngestionPipeline:
         Returns:
             PipelineResult with success status and statistics
         """
-        file_path = Path(file_path)
+        source_path = Path(file_path)
         stages: Dict[str, Any] = {}
         _total_stages = 6
 
@@ -222,7 +219,7 @@ class IngestionPipeline:
                 on_progress(stage_name, step, _total_stages)
         
         logger.info(f"=" * 60)
-        logger.info(f"Starting Ingestion Pipeline for: {file_path}")
+        logger.info(f"Starting Ingestion Pipeline for: {source_path}")
         logger.info(f"Collection: {self.collection}")
         logger.info(f"=" * 60)
         
@@ -233,14 +230,14 @@ class IngestionPipeline:
             logger.info("\n📋 Stage 1: File Integrity Check")
             _notify("integrity", 1)
             
-            file_hash = self.integrity_checker.compute_sha256(str(file_path))
+            file_hash = self.integrity_checker.compute_sha256(str(source_path))
             logger.info(f"  File hash: {file_hash[:16]}...")
             
             if not self.force and self.integrity_checker.should_skip(file_hash):
                 logger.info(f"  ⏭️  File already processed, skipping (use force=True to reprocess)")
                 return PipelineResult(
                     success=True,
-                    file_path=str(file_path),
+                    file_path=str(source_path),
                     doc_id=file_hash,
                     stages={"integrity": {"skipped": True, "reason": "already_processed"}}
                 )
@@ -255,7 +252,7 @@ class IngestionPipeline:
             _notify("load", 2)
             
             _t0 = time.monotonic()
-            document = self.loader.load(str(file_path))
+            document = self.loader.load(str(source_path))
             _elapsed = (time.monotonic() - _t0) * 1000.0
             
             text_preview = document.text[:200].replace('\n', ' ') + "..." if len(document.text) > 200 else document.text
@@ -273,7 +270,7 @@ class IngestionPipeline:
             }
             if trace is not None:
                 trace.record_stage("load", {
-                    "method": "markitdown",
+                    "method": document.metadata.get("loader", self.loader.__class__.__name__),
                     "doc_id": document.id,
                     "text_length": len(document.text),
                     "image_count": image_count,
@@ -520,7 +517,7 @@ class IngestionPipeline:
             # ─────────────────────────────────────────────────────────────
             # Mark Success
             # ─────────────────────────────────────────────────────────────
-            self.integrity_checker.mark_success(file_hash, str(file_path), self.collection)
+            self.integrity_checker.mark_success(file_hash, str(source_path), self.collection)
             
             logger.info("\n" + "=" * 60)
             logger.info("✅ Pipeline completed successfully!")
@@ -531,7 +528,7 @@ class IngestionPipeline:
             
             return PipelineResult(
                 success=True,
-                file_path=str(file_path),
+                file_path=str(source_path),
                 doc_id=file_hash,
                 chunk_count=len(chunks),
                 image_count=len(images),
@@ -541,11 +538,11 @@ class IngestionPipeline:
             
         except Exception as e:
             logger.error(f"❌ Pipeline failed: {e}", exc_info=True)
-            self.integrity_checker.mark_failed(file_hash, str(file_path), str(e))
+            self.integrity_checker.mark_failed(file_hash, str(source_path), str(e))
             
             return PipelineResult(
                 success=False,
-                file_path=str(file_path),
+                file_path=str(source_path),
                 doc_id=file_hash if 'file_hash' in locals() else None,
                 error=str(e),
                 stages=stages
