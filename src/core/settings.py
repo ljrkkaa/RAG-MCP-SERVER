@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -215,6 +215,54 @@ class RetrievalSettings:
 
 
 @dataclass(frozen=True)
+class HierarchicalRetrievalDataSourceSettings:
+    kind: str = "mineru_cache"
+    cache_root: str = "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    method_dir: str = "hybrid_auto"
+    run_mineru_when_cache_missing: bool = False
+
+
+@dataclass(frozen=True)
+class HierarchicalRetrievalDocStageSettings:
+    enabled: bool = True
+    collection_name: str = "aisumercamp_docs"
+    top_k: int = 10
+    min_profile_length: int = 120
+    extractor_mode: str = "rule_first"
+    use_llm_fallback: bool = True
+    fallback_source_chars: int = 2000
+    llm: Optional[Dict[str, Any]] = None
+
+
+@dataclass(frozen=True)
+class HierarchicalRetrievalChunkStageSettings:
+    use_existing_hybrid_search: bool = True
+    restrict_to_candidate_docs: bool = True
+
+
+@dataclass(frozen=True)
+class HierarchicalRetrievalFallbackSettings:
+    allow_global_chunk_search_when_doc_stage_empty: bool = True
+
+
+@dataclass(frozen=True)
+class HierarchicalRetrievalSettings:
+    enabled: bool = False
+    data_source: HierarchicalRetrievalDataSourceSettings = field(
+        default_factory=HierarchicalRetrievalDataSourceSettings
+    )
+    doc_stage: HierarchicalRetrievalDocStageSettings = field(
+        default_factory=HierarchicalRetrievalDocStageSettings
+    )
+    chunk_stage: HierarchicalRetrievalChunkStageSettings = field(
+        default_factory=HierarchicalRetrievalChunkStageSettings
+    )
+    fallback: HierarchicalRetrievalFallbackSettings = field(
+        default_factory=HierarchicalRetrievalFallbackSettings
+    )
+
+
+@dataclass(frozen=True)
 class RerankSettings:
     enabled: bool
     provider: str
@@ -274,6 +322,7 @@ class Settings:
     observability: ObservabilitySettings
     ingestion: Optional[IngestionSettings] = None
     vision_llm: Optional[VisionLLMSettings] = None
+    hierarchical_retrieval: Optional[HierarchicalRetrievalSettings] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Settings":
@@ -287,6 +336,7 @@ class Settings:
         rerank = _require_mapping(data, "rerank", "settings")
         evaluation = _require_mapping(data, "evaluation", "settings")
         observability = _require_mapping(data, "observability", "settings")
+        hierarchical_retrieval_settings = None
 
         ingestion_settings = None
         if "ingestion" in data:
@@ -324,6 +374,85 @@ class Settings:
                 azure_endpoint=vision_llm.get("azure_endpoint"),
                 deployment_name=vision_llm.get("deployment_name"),
                 base_url=vision_llm.get("base_url"),
+            )
+
+        if "hierarchical_retrieval" in data:
+            hierarchical = _require_mapping(
+                data, "hierarchical_retrieval", "settings"
+            )
+            data_source = hierarchical.get("data_source") or {}
+            doc_stage = hierarchical.get("doc_stage") or {}
+            chunk_stage = hierarchical.get("chunk_stage") or {}
+            fallback = hierarchical.get("fallback") or {}
+            doc_stage_llm = doc_stage.get("llm") or {}
+            for key, value in (
+                ("data_source", data_source),
+                ("doc_stage", doc_stage),
+                ("chunk_stage", chunk_stage),
+                ("fallback", fallback),
+                ("doc_stage.llm", doc_stage_llm),
+            ):
+                if not isinstance(value, dict):
+                    raise SettingsError(
+                        f"Expected mapping for field: hierarchical_retrieval.{key}"
+                    )
+
+            hierarchical_retrieval_settings = HierarchicalRetrievalSettings(
+                enabled=bool(hierarchical.get("enabled", False)),
+                data_source=HierarchicalRetrievalDataSourceSettings(
+                    kind=str(data_source.get("kind", "mineru_cache")),
+                    cache_root=str(
+                        data_source.get(
+                            "cache_root",
+                            "./data/mineru/aisumercamp_qwen3e06b_mineru",
+                        )
+                    ),
+                    method_dir=str(data_source.get("method_dir", "hybrid_auto")),
+                    run_mineru_when_cache_missing=bool(
+                        data_source.get("run_mineru_when_cache_missing", False)
+                    ),
+                ),
+                doc_stage=HierarchicalRetrievalDocStageSettings(
+                    enabled=bool(doc_stage.get("enabled", True)),
+                    collection_name=str(
+                        doc_stage.get("collection_name", "aisumercamp_docs")
+                    ),
+                    top_k=int(doc_stage.get("top_k", 10)),
+                    min_profile_length=int(doc_stage.get("min_profile_length", 120)),
+                    extractor_mode=str(doc_stage.get("extractor_mode", "rule_first")),
+                    use_llm_fallback=bool(doc_stage.get("use_llm_fallback", True)),
+                    fallback_source_chars=int(doc_stage.get("fallback_source_chars", 2000)),
+                    llm={
+                        "provider": str(doc_stage_llm.get("provider", "ollama")),
+                        "model": str(
+                            doc_stage_llm.get(
+                                "model",
+                                "qcwind/qwen3-8b-instruct-Q4-K-M",
+                            )
+                        ),
+                        "base_url": str(
+                            doc_stage_llm.get("base_url", "http://localhost:11436")
+                        ),
+                        "temperature": float(doc_stage_llm.get("temperature", 0.0)),
+                        "max_tokens": int(doc_stage_llm.get("max_tokens", 2048)),
+                    },
+                ),
+                chunk_stage=HierarchicalRetrievalChunkStageSettings(
+                    use_existing_hybrid_search=bool(
+                        chunk_stage.get("use_existing_hybrid_search", True)
+                    ),
+                    restrict_to_candidate_docs=bool(
+                        chunk_stage.get("restrict_to_candidate_docs", True)
+                    ),
+                ),
+                fallback=HierarchicalRetrievalFallbackSettings(
+                    allow_global_chunk_search_when_doc_stage_empty=bool(
+                        fallback.get(
+                            "allow_global_chunk_search_when_doc_stage_empty",
+                            True,
+                        )
+                    ),
+                ),
             )
 
         settings = cls(
@@ -378,6 +507,7 @@ class Settings:
             ),
             ingestion=ingestion_settings,
             vision_llm=vision_llm_settings,
+            hierarchical_retrieval=hierarchical_retrieval_settings,
         )
 
         return settings

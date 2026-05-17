@@ -32,8 +32,10 @@ class MinerUCachedLoader(BaseLoader):
 
     def load(self, file_path: str | Path) -> Document:
         path = self._validate_file(file_path)
+        if path.suffix.lower() in {".json", ".md"}:
+            return self._load_cache_output(path)
         if path.suffix.lower() != ".pdf":
-            raise ValueError(f"File is not a PDF: {path}")
+            raise ValueError(f"File is not a PDF or MinerU cache output: {path}")
 
         doc_hash = self._compute_file_hash(path)
         doc_id = f"doc_{doc_hash[:16]}"
@@ -72,6 +74,49 @@ class MinerUCachedLoader(BaseLoader):
 
         return Document(id=doc_id, text=text, metadata=metadata)
 
+    def _load_cache_output(self, path: Path) -> Document:
+        cache_dir = path.parent
+        content_list_path: Path | None = None
+        markdown_path: Path | None = None
+
+        if path.suffix.lower() == ".json":
+            content_list_path = path
+            markdown_path = self._sibling_markdown_path(path)
+        else:
+            markdown_path = path
+
+        origin_pdf_path = self._origin_pdf_path(cache_dir)
+        source_path = origin_pdf_path or path
+        doc_hash = self._compute_file_hash(source_path)
+        doc_id = f"doc_{doc_hash[:16]}"
+
+        images: list[dict[str, Any]] = []
+        page_count: int | None = None
+        if content_list_path is not None and content_list_path.exists():
+            text, images, page_count = self._load_content_list(content_list_path, doc_hash)
+        elif markdown_path is not None and markdown_path.exists():
+            text = markdown_path.read_text(encoding="utf-8")
+        else:
+            raise RuntimeError(f"MinerU cache output not found for {path}")
+
+        metadata: dict[str, Any] = {
+            "source_path": str(source_path.resolve()),
+            "doc_type": "pdf" if origin_pdf_path is not None else path.suffix.lower().lstrip("."),
+            "loader": "mineru_cached",
+            "doc_hash": doc_hash,
+            "mineru_backend": self.backend,
+            "mineru_model": self.model,
+            "mineru_output_dir": str(cache_dir.resolve()),
+            "page_count": page_count,
+        }
+        title = self._extract_title(text)
+        if title:
+            metadata["title"] = title
+        if images:
+            metadata["images"] = images
+
+        return Document(id=doc_id, text=text, metadata=metadata)
+
     def _mineru_doc_dir(self, pdf_path: Path) -> Path:
         return self.output_dir / pdf_path.stem / self._method_dir_name()
 
@@ -80,6 +125,23 @@ class MinerUCachedLoader(BaseLoader):
         if normalized_backend.startswith("hybrid"):
             return f"hybrid_{self.method}"
         return self.method
+
+    @staticmethod
+    def _origin_pdf_path(cache_dir: Path) -> Path | None:
+        for path in sorted(cache_dir.glob("*_origin.pdf")):
+            return path.resolve()
+        return None
+
+    @staticmethod
+    def _sibling_markdown_path(content_list_path: Path) -> Path | None:
+        suffix = "_content_list_v2"
+        if content_list_path.stem.endswith(suffix):
+            markdown_path = content_list_path.with_name(
+                f"{content_list_path.stem.removesuffix(suffix)}.md"
+            )
+            if markdown_path.exists():
+                return markdown_path
+        return None
 
     def _load_content_list(
         self,

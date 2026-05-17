@@ -548,6 +548,36 @@ class TestHybridSearchFilters:
         for r in results:
             assert r.metadata.get("collection") == "api-docs"
 
+    def test_post_fusion_metadata_filter_supports_in_operator(
+        self,
+        query_processor: QueryProcessor,
+        rrf_fusion: RRFFusion,
+    ):
+        """Test post-fusion metadata filtering with Chroma-style $in operator."""
+        dense = MockDenseRetriever(
+            results=[
+                RetrievalResult("chunk_a", 0.9, "A", {"doc_id": "doc_a"}),
+                RetrievalResult("chunk_b", 0.8, "B", {"doc_id": "doc_b"}),
+                RetrievalResult("chunk_c", 0.7, "C", {"doc_id": "doc_c"}),
+            ]
+        )
+
+        hybrid = HybridSearch(
+            query_processor=query_processor,
+            dense_retriever=dense,
+            sparse_retriever=None,
+            fusion=rrf_fusion,
+            config=HybridSearchConfig(metadata_filter_post=True),
+        )
+
+        results = hybrid.search(
+            "financial report",
+            top_k=10,
+            filters={"doc_id": {"$in": ["doc_a", "doc_c"]}},
+        )
+
+        assert [result.chunk_id for result in results] == ["chunk_a", "chunk_c"]
+
 
 # =============================================================================
 # Configuration Tests

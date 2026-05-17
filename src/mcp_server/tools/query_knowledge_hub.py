@@ -164,6 +164,7 @@ class QueryKnowledgeHubTool:
         # Import here to avoid circular imports and allow lazy loading
         from src.core.query_engine.query_processor import QueryProcessor
         from src.core.query_engine.hybrid_search import create_hybrid_search
+        from src.core.query_engine.hierarchical_search import wrap_hybrid_search_with_hierarchy
         from src.core.query_engine.dense_retriever import create_dense_retriever
         from src.core.query_engine.sparse_retriever import create_sparse_retriever
         from src.core.query_engine.reranker import create_core_reranker
@@ -210,6 +211,12 @@ class QueryKnowledgeHubTool:
             query_processor=query_processor,
             dense_retriever=dense_retriever,
             sparse_retriever=sparse_retriever,
+        )
+
+        self._hybrid_search = wrap_hybrid_search_with_hierarchy(
+            settings=self.settings,
+            embedding_client=self._embedding_client,
+            hybrid_search=self._hybrid_search,
         )
         
         self._current_collection = collection
@@ -404,7 +411,7 @@ class QueryKnowledgeHubTool:
         Returns:
             MCPToolResponse indicating error.
         """
-        content = f"## 查询失败\n\n"
+        content = "## 查询失败\n\n"
         content += f"查询: **{query}**\n"
         content += f"集合: `{collection}`\n\n"
         content += f"**错误信息:** {error_message}\n\n"
@@ -500,7 +507,7 @@ async def query_knowledge_hub_handler(
             content=[
                 types.TextContent(
                     type="text",
-                    text=f"内部错误: 查询处理失败",
+                    text="内部错误: 查询处理失败",
                 )
             ],
             isError=True,

@@ -740,10 +740,26 @@ class HybridSearch:
                 if value not in source:
                     return False
             else:
-                # Generic exact match
-                if metadata.get(key) != value:
+                if isinstance(value, dict):
+                    if not self._matches_operator_filter(metadata.get(key), value):
+                        return False
+                elif metadata.get(key) != value:
                     return False
-        
+
+        return True
+
+    def _matches_operator_filter(self, metadata_value: Any, operator_filter: Dict[str, Any]) -> bool:
+        """Evaluate a small Chroma-compatible metadata operator subset."""
+        for operator, expected in operator_filter.items():
+            if operator == "$in":
+                if metadata_value not in expected:
+                    return False
+            elif operator == "$eq":
+                if metadata_value != expected:
+                    return False
+            else:
+                if metadata_value != expected:
+                    return False
         return True
 
 

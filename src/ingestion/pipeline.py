@@ -16,12 +16,12 @@ Design Principles:
 - Idempotent: SHA256-based skip for unchanged files
 """
 
+from dataclasses import replace
 from pathlib import Path
-from typing import Callable, List, Optional, Dict, Any
+from typing import Any, Callable, Dict, List, Optional
 import time
 
 from src.core.settings import Settings, load_settings, resolve_path
-from src.core.types import Document, Chunk
 from src.core.trace.trace_context import TraceContext
 from src.observability.logger import get_logger
 
@@ -29,19 +29,20 @@ from src.observability.logger import get_logger
 from src.libs.loader.file_integrity import SQLiteIntegrityChecker
 from src.libs.loader.loader_factory import create_loader
 from src.libs.embedding.embedding_factory import EmbeddingFactory
-from src.libs.vector_store.vector_store_factory import VectorStoreFactory
 
 # Ingestion layer imports
 from src.ingestion.chunking.document_chunker import DocumentChunker
-from src.ingestion.transform.chunk_refiner import ChunkRefiner
-from src.ingestion.transform.metadata_enricher import MetadataEnricher
-from src.ingestion.transform.image_captioner import ImageCaptioner
 from src.ingestion.embedding.dense_encoder import DenseEncoder
 from src.ingestion.embedding.sparse_encoder import SparseEncoder
 from src.ingestion.embedding.batch_processor import BatchProcessor
+from src.ingestion.transform.chunk_refiner import ChunkRefiner
+from src.ingestion.transform.document_profiler import DocumentProfiler
+from src.ingestion.transform.image_captioner import ImageCaptioner
+from src.ingestion.transform.metadata_enricher import MetadataEnricher
 from src.ingestion.storage.bm25_indexer import BM25Indexer
-from src.ingestion.storage.vector_upserter import VectorUpserter
+from src.ingestion.storage.document_vector_upserter import DocumentVectorUpserter
 from src.ingestion.storage.image_storage import ImageStorage
+from src.ingestion.storage.vector_upserter import VectorUpserter
 
 logger = get_logger(__name__)
 
@@ -159,7 +160,20 @@ class IngestionPipeline:
         self.image_captioner = ImageCaptioner(settings)
         has_vision = self.image_captioner.llm is not None
         logger.info(f"  ✓ ImageCaptioner initialized (vision_enabled={has_vision})")
-        
+
+        self.document_profiler = self._create_document_profiler(settings)
+        self.document_vector_upserter = None
+        hierarchical = getattr(settings, "hierarchical_retrieval", None)
+        if hierarchical and hierarchical.enabled and hierarchical.doc_stage.enabled:
+            self.document_vector_upserter = DocumentVectorUpserter(
+                settings=settings,
+                collection_name=hierarchical.doc_stage.collection_name,
+            )
+            logger.info(
+                "  ✓ DocumentVectorUpserter initialized "
+                f"(collection={hierarchical.doc_stage.collection_name})"
+            )
+
         # Stage 5: Encoders
         embedding = EmbeddingFactory.create(settings)
         batch_size = settings.ingestion.batch_size if settings.ingestion else 100
@@ -188,9 +202,44 @@ class IngestionPipeline:
             images_root=str(resolve_path("data/images"))
         )
         logger.info("  ✓ ImageStorage initialized")
-        
+
         logger.info("Pipeline initialization complete!")
-    
+
+    def _create_document_profiler(self, settings: Settings) -> DocumentProfiler:
+        hierarchical = getattr(settings, "hierarchical_retrieval", None)
+        if not hierarchical or not hierarchical.enabled or not hierarchical.doc_stage.enabled:
+            return DocumentProfiler()
+
+        llm = None
+        if hierarchical.doc_stage.use_llm_fallback:
+            from src.libs.llm import LLMFactory
+
+            llm_config = hierarchical.doc_stage.llm or {}
+            llm_settings = replace(
+                settings,
+                llm=replace(
+                    settings.llm,
+                    provider=str(llm_config.get("provider", "ollama")),
+                    model=str(
+                        llm_config.get(
+                            "model",
+                            "qcwind/qwen3-8b-instruct-Q4-K-M",
+                        )
+                    ),
+                    base_url=str(llm_config.get("base_url", "http://localhost:11436")),
+                    temperature=float(llm_config.get("temperature", 0.0)),
+                    max_tokens=int(llm_config.get("max_tokens", 512)),
+                ),
+            )
+            llm = LLMFactory.create(llm_settings)
+
+        return DocumentProfiler(
+            llm=llm,
+            use_llm_fallback=hierarchical.doc_stage.use_llm_fallback,
+            fallback_source_chars=hierarchical.doc_stage.fallback_source_chars,
+            llm_max_tokens=int((hierarchical.doc_stage.llm or {}).get("max_tokens", 2048)),
+        )
+
     def run(
         self,
         file_path: str,
@@ -218,10 +267,10 @@ class IngestionPipeline:
             if on_progress is not None:
                 on_progress(stage_name, step, _total_stages)
         
-        logger.info(f"=" * 60)
+        logger.info("=" * 60)
         logger.info(f"Starting Ingestion Pipeline for: {source_path}")
         logger.info(f"Collection: {self.collection}")
-        logger.info(f"=" * 60)
+        logger.info("=" * 60)
         
         try:
             # ─────────────────────────────────────────────────────────────
@@ -234,7 +283,7 @@ class IngestionPipeline:
             logger.info(f"  File hash: {file_hash[:16]}...")
             
             if not self.force and self.integrity_checker.should_skip(file_hash):
-                logger.info(f"  ⏭️  File already processed, skipping (use force=True to reprocess)")
+                logger.info("  ⏭️  File already processed, skipping (use force=True to reprocess)")
                 return PipelineResult(
                     success=True,
                     file_path=str(source_path),
@@ -276,7 +325,31 @@ class IngestionPipeline:
                     "image_count": image_count,
                     "text_preview": document.text,
                 }, elapsed_ms=_elapsed)
-            
+
+            # Optional document-level profile index for hierarchical retrieval.
+            if self.document_vector_upserter is not None:
+                logger.info("\n🧾 Stage 2b: Document Profile")
+                _t0 = time.monotonic()
+                profile = self.document_profiler.build(document)
+                document.metadata.update(profile.metadata)
+                profile_ids = self.document_vector_upserter.upsert([profile], trace=trace)
+                _elapsed = (time.monotonic() - _t0) * 1000.0
+                stages["document_profile"] = {
+                    "profile_id": profile.doc_id,
+                    "profile_vector_ids": profile_ids,
+                    "document_title": profile.metadata.get("document_title"),
+                }
+                if trace is not None:
+                    trace.record_stage(
+                        "document_profile",
+                        {
+                            "profile_id": profile.doc_id,
+                            "profile_text": profile.text,
+                            "metadata": profile.metadata,
+                        },
+                        elapsed_ms=_elapsed,
+                    )
+
             # ─────────────────────────────────────────────────────────────
             # Stage 3: Chunking
             # ─────────────────────────────────────────────────────────────

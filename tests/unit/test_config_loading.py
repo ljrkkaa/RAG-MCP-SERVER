@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -217,6 +217,63 @@ def test_load_settings_with_semantic_chunking_block(tmp_path: Path) -> None:
         "breakpoint_threshold_amount": 82,
         "min_chunk_sentences": 3,
     }
+
+
+def test_load_settings_with_hierarchical_retrieval_block(tmp_path: Path) -> None:
+    config = _base_settings_yaml(
+        """
+        """
+    )
+    config += """
+    hierarchical_retrieval:
+      enabled: true
+      data_source:
+        kind: mineru_cache
+        cache_root: ./data/mineru/aisumercamp_qwen3e06b_mineru
+        method_dir: hybrid_auto
+        run_mineru_when_cache_missing: false
+      doc_stage:
+        enabled: true
+        collection_name: aisumercamp_docs
+        top_k: 10
+        min_profile_length: 120
+        extractor_mode: rule_first
+        use_llm_fallback: true
+        fallback_source_chars: 2000
+        llm:
+          provider: ollama
+          model: qcwind/qwen3-8b-instruct-Q4-K-M
+          base_url: http://localhost:11436
+          temperature: 0.0
+          max_tokens: 2048
+      chunk_stage:
+        use_existing_hybrid_search: true
+        restrict_to_candidate_docs: true
+      fallback:
+        allow_global_chunk_search_when_doc_stage_empty: true
+    """
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    settings = load_settings(settings_path)
+
+    assert settings.hierarchical_retrieval is not None
+    assert settings.hierarchical_retrieval.enabled is True
+    assert settings.hierarchical_retrieval.data_source.cache_root.endswith(
+        "aisumercamp_qwen3e06b_mineru"
+    )
+    assert settings.hierarchical_retrieval.doc_stage.collection_name == "aisumercamp_docs"
+    assert settings.hierarchical_retrieval.doc_stage.top_k == 10
+    assert settings.hierarchical_retrieval.doc_stage.use_llm_fallback is True
+    assert settings.hierarchical_retrieval.doc_stage.fallback_source_chars == 2000
+    assert settings.hierarchical_retrieval.doc_stage.llm == {
+        "provider": "ollama",
+        "model": "qcwind/qwen3-8b-instruct-Q4-K-M",
+        "base_url": "http://localhost:11436",
+        "temperature": 0.0,
+        "max_tokens": 2048,
+    }
+    assert settings.hierarchical_retrieval.fallback.allow_global_chunk_search_when_doc_stage_empty
 
 
 def test_load_settings_with_non_mapping_semantic_chunking_raises_error(

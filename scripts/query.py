@@ -43,6 +43,7 @@ sys.path.insert(0, str(project_root))
 from src.core.settings import load_settings
 from src.core.query_engine.query_processor import QueryProcessor
 from src.core.query_engine.hybrid_search import create_hybrid_search
+from src.core.query_engine.hierarchical_search import wrap_hybrid_search_with_hierarchy
 from src.core.query_engine.dense_retriever import create_dense_retriever
 from src.core.query_engine.sparse_retriever import create_sparse_retriever
 from src.core.query_engine.reranker import create_core_reranker
@@ -160,6 +161,12 @@ def _build_components(settings, collection: str):
         query_processor=query_processor,
         dense_retriever=dense_retriever,
         sparse_retriever=sparse_retriever,
+    )
+
+    hybrid_search = wrap_hybrid_search_with_hierarchy(
+        settings=settings,
+        embedding_client=embedding_client,
+        hybrid_search=hybrid_search,
     )
 
     reranker = create_core_reranker(settings=settings)

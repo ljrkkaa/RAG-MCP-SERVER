@@ -45,6 +45,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from src.core.settings import load_settings, Settings
+from src.ingestion.mineru_cache_discovery import discover_mineru_cache
 from src.core.trace import TraceContext, TraceCollector
 from src.ingestion.pipeline import IngestionPipeline, PipelineResult
 from src.observability.logger import get_logger
@@ -104,7 +105,11 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def discover_files(path: str, extensions: List[str] = None) -> List[Path]:
+def discover_files(
+    path: str,
+    extensions: List[str] = None,
+    settings: Settings | None = None,
+) -> List[Path]:
     """Discover files to process from path.
     
     Args:
@@ -115,13 +120,18 @@ def discover_files(path: str, extensions: List[str] = None) -> List[Path]:
         List of file paths to process
     """
     if extensions is None:
-        extensions = ['.pdf']
+        extensions = [".pdf"]
     
     path = Path(path)
     
     if not path.exists():
         raise FileNotFoundError(f"Path does not exist: {path}")
     
+    if _uses_mineru_cached_loader(settings):
+        mineru_files = _discover_mineru_cached_files(path, settings)
+        if mineru_files:
+            return mineru_files
+
     if path.is_file():
         if path.suffix.lower() in extensions:
             return [path]
@@ -138,6 +148,38 @@ def discover_files(path: str, extensions: List[str] = None) -> List[Path]:
     files = sorted(set(files))
     
     return files
+
+
+def _uses_mineru_cached_loader(settings: Settings | None) -> bool:
+    ingestion = settings.ingestion if settings is not None else None
+    return ingestion is not None and ingestion.loader.lower() == "mineru_cached"
+
+
+def _discover_mineru_cached_files(path: Path, settings: Settings | None) -> list[Path]:
+    allowed_cache_suffixes = {".md", ".json"}
+    if path.is_file():
+        if path.suffix.lower() in allowed_cache_suffixes:
+            return [path]
+        return []
+
+    method_dir = _mineru_method_dir(settings)
+    entries = discover_mineru_cache(path, method_dir=method_dir)
+    return [
+        entry.content_list_path or entry.markdown_path
+        for entry in entries
+        if entry.content_list_path is not None or entry.markdown_path is not None
+    ]
+
+
+def _mineru_method_dir(settings: Settings | None) -> str:
+    mineru_config = {}
+    if settings is not None and settings.ingestion is not None and settings.ingestion.mineru:
+        mineru_config = settings.ingestion.mineru
+    backend = str(mineru_config.get("backend", "hybrid-auto-engine")).replace("-", "_")
+    method = str(mineru_config.get("method", "auto"))
+    if backend.startswith("hybrid"):
+        return f"hybrid_{method}"
+    return method
 
 
 def print_summary(results: List[PipelineResult], verbose: bool = False) -> None:
@@ -211,7 +253,7 @@ def main() -> int:
     
     # Discover files
     try:
-        files = discover_files(args.path)
+        files = discover_files(args.path, settings=settings)
         print(f"[INFO] Found {len(files)} file(s) to process")
         
         if len(files) == 0:

@@ -174,6 +174,37 @@ def test_falls_back_to_markdown_when_content_list_is_missing(tmp_path: Path) -> 
     assert doc.metadata["page_count"] is None
 
 
+def test_loads_direct_content_list_cache_path(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "mineru" / "sample" / "hybrid_auto"
+    cache_dir.mkdir(parents=True)
+    content_list_path = cache_dir / "sample_content_list_v2.json"
+    origin_pdf_path = cache_dir / "sample_origin.pdf"
+    origin_pdf_path.write_bytes(b"%PDF-1.4\nfake test pdf\n")
+    content_list_path.write_text(
+        json.dumps([{"type": "text", "text": "缓存正文", "page_idx": 0}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    doc = MinerUCachedLoader(output_dir=tmp_path / "mineru").load(content_list_path)
+
+    assert "缓存正文" in doc.text
+    assert doc.metadata["source_path"] == str(origin_pdf_path.resolve())
+    assert doc.metadata["mineru_output_dir"] == str(cache_dir.resolve())
+
+
+def test_loads_direct_markdown_cache_path(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "mineru" / "sample" / "hybrid_auto"
+    cache_dir.mkdir(parents=True)
+    markdown_path = cache_dir / "sample.md"
+    markdown_path.write_text("# 缓存标题\n\nMarkdown 正文", encoding="utf-8")
+
+    doc = MinerUCachedLoader(output_dir=tmp_path / "mineru").load(markdown_path)
+
+    assert doc.text == "# 缓存标题\n\nMarkdown 正文"
+    assert doc.metadata["source_path"] == str(markdown_path.resolve())
+    assert doc.metadata["mineru_output_dir"] == str(cache_dir.resolve())
+
+
 def test_missing_cache_raises_clear_preparse_hint(tmp_path: Path) -> None:
     pdf_path = tmp_path / "sample.pdf"
     _write_pdf(pdf_path)

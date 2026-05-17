@@ -221,6 +221,36 @@ class ChunkRecord:
         )
 
 
+@dataclass
+class DocumentProfile:
+    """Document-level retrieval profile used by hierarchical retrieval.
+
+    The profile is intentionally shorter and more structured than the full
+    document text. It is embedded into a document-level vector collection and
+    linked back to paragraph chunks through ``doc_id``/``cache_doc_id`` metadata.
+    """
+
+    doc_id: str
+    text: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    dense_vector: Optional[List[float]] = None
+
+    def __post_init__(self):
+        if not self.doc_id:
+            raise ValueError("DocumentProfile doc_id cannot be empty")
+        if not self.text or not self.text.strip():
+            raise ValueError("DocumentProfile text cannot be empty")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "DocumentProfile":
+        """Create DocumentProfile from dictionary."""
+        return cls(**data)
+
+
 # Type aliases for convenience
 Metadata = Dict[str, Any]
 Vector = List[float]

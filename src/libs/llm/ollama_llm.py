@@ -66,10 +66,13 @@ class OllamaLLM(BaseLLM):
         self.default_temperature = settings.llm.temperature
         self.default_max_tokens = settings.llm.max_tokens
         
-        # Base URL: explicit > env var > default
+        settings_base_url = getattr(settings.llm, "base_url", None)
+
+        # Base URL: explicit > env var > settings > default
         self.base_url = (
-            base_url 
-            or os.environ.get("OLLAMA_BASE_URL") 
+            base_url
+            or os.environ.get("OLLAMA_BASE_URL")
+            or settings_base_url
             or self.DEFAULT_BASE_URL
         )
         

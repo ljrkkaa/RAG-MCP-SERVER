@@ -28,6 +28,7 @@ class MockLLMSettings:
     model: str = "llama3"
     temperature: float = 0.7
     max_tokens: int = 2048
+    base_url: str | None = None
 
 
 @dataclass
@@ -145,6 +146,12 @@ class TestOllamaInit:
         with patch.dict("os.environ", {"OLLAMA_BASE_URL": "http://remote:11434"}):
             llm = OllamaLLM(settings)
             assert llm.base_url == "http://remote:11434"
+
+    def test_init_base_url_from_settings(self):
+        """Should read base URL from settings when no override is provided."""
+        settings = MockSettings(llm=MockLLMSettings(base_url="http://settings:11436"))
+        llm = OllamaLLM(settings)
+        assert llm.base_url == "http://settings:11436"
     
     def test_init_explicit_base_url_overrides_env(self):
         """Explicit base URL should override environment variable."""

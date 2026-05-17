@@ -53,6 +53,36 @@ retrieval:
   rrf_k: 60  # RRF constant
 
 # =============================================================================
+# Hierarchical Retrieval Configuration
+# =============================================================================
+hierarchical_retrieval:
+  enabled: false
+  data_source:
+    kind: "mineru_cache"
+    cache_root: "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    method_dir: "hybrid_auto"
+    run_mineru_when_cache_missing: false
+  doc_stage:
+    enabled: true
+    collection_name: "aisumercamp_docs"
+    top_k: 10
+    min_profile_length: 120
+    extractor_mode: "rule_first"
+    use_llm_fallback: true
+    fallback_source_chars: 2000
+    llm:
+      provider: "ollama"
+      model: "qcwind/qwen3-8b-instruct-Q4-K-M"
+      base_url: "http://localhost:11436"
+      temperature: 0.0
+      max_tokens: 2048
+  chunk_stage:
+    use_existing_hybrid_search: true
+    restrict_to_candidate_docs: true
+  fallback:
+    allow_global_chunk_search_when_doc_stage_empty: true
+
+# =============================================================================
 # Rerank Configuration
 # =============================================================================
 rerank:
