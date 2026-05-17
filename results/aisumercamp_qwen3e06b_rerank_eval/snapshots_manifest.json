@@ -1,0 +1,17 @@
+{
+  "created_at": "2026-05-17T00:44:54",
+  "snapshot_root": "/tmp/aisumercamp_rerank_eval_snapshot.20260517_004454",
+  "pdfloader": {
+    "source_chroma_persist_directory": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/db/chroma/aisumercamp_qwen3e06b",
+    "source_bm25_path": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/db/bm25/aisumercamp_qwen3e06b/aisumercamp_qwen3e06b_bm25.json",
+    "chroma_persist_directory": "/tmp/aisumercamp_rerank_eval_snapshot.20260517_004454/chroma/aisumercamp_qwen3e06b",
+    "bm25_path": "/tmp/aisumercamp_rerank_eval_snapshot.20260517_004454/bm25/aisumercamp_qwen3e06b/aisumercamp_qwen3e06b_bm25.json"
+  },
+  "mineru": {
+    "source_chroma_persist_directory": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/db/chroma/aisumercamp_qwen3e06b_mineru",
+    "source_bm25_path": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/db/bm25/aisumercamp_qwen3e06b_mineru/aisumercamp_qwen3e06b_mineru_bm25.json",
+    "mineru_cache": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/mineru/aisumercamp_qwen3e06b_mineru",
+    "chroma_persist_directory": "/tmp/aisumercamp_rerank_eval_snapshot.20260517_004454/chroma/aisumercamp_qwen3e06b_mineru",
+    "bm25_path": "/tmp/aisumercamp_rerank_eval_snapshot.20260517_004454/bm25/aisumercamp_qwen3e06b_mineru/aisumercamp_qwen3e06b_mineru_bm25.json"
+  }
+}

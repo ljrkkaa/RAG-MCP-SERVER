@@ -1,0 +1,3 @@
+experiment,collection,loader,retrieval_mode,status,sample_count,filename_recall@1,filename_recall@3,filename_recall@5,filename_recall@10,mrr@10,ndcg@10,context_precision@10,context_recall@10
+P06B-H0,aisumercamp_qwen3e06b,PdfLoader,hybrid,completed,118,0.415254,0.533898,0.601695,0.711864,0.495134,0.545808,0.314407,0.711864
+M06B-H0,aisumercamp_qwen3e06b_mineru,mineru_cached,hybrid,completed,118,0.474576,0.559322,0.627119,0.720339,0.53713,0.580145,0.294915,0.720339
