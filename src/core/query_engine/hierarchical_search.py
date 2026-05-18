@@ -14,6 +14,7 @@ class HierarchicalSearchConfig:
     doc_top_k: int = 10
     restrict_to_candidate_docs: bool = True
     allow_global_chunk_search_when_doc_stage_empty: bool = True
+    candidate_filter_key: str | None = None
 
 
 class HierarchicalSearch:
@@ -52,8 +53,8 @@ class HierarchicalSearch:
             filters=None,
             trace=trace,
         )
-        candidate_doc_ids = self._candidate_doc_ids(doc_results)
-        if not candidate_doc_ids:
+        filter_key, candidate_doc_ids = self._candidate_filter_values(doc_results)
+        if not candidate_doc_ids or not filter_key:
             fallback_filters = (
                 filters
                 if self.config.allow_global_chunk_search_when_doc_stage_empty
@@ -67,7 +68,7 @@ class HierarchicalSearch:
                 return_details=return_details,
             )
 
-        restricted_filters = self._merge_doc_filter(filters, candidate_doc_ids)
+        restricted_filters = self._merge_doc_filter(filters, filter_key, candidate_doc_ids)
         return self.hybrid_search.search(
             query=query,
             top_k=top_k,
@@ -76,21 +77,40 @@ class HierarchicalSearch:
             return_details=return_details,
         )
 
-    def _candidate_doc_ids(self, doc_results: list[RetrievalResult]) -> list[str]:
-        ids: list[str] = []
+    def _candidate_filter_values(self, doc_results: list[RetrievalResult]) -> tuple[str | None, list[str]]:
+        preferred_keys = (
+            [self.config.candidate_filter_key]
+            if self.config.candidate_filter_key
+            else ["doc_hash", "doc_id"]
+        )
+        for key in preferred_keys:
+            ids: list[str] = []
+            if key is None:
+                continue
+            for result in doc_results:
+                value = result.metadata.get(key)
+                if key == "doc_id" and not value:
+                    value = result.chunk_id
+                if value and value not in ids:
+                    ids.append(str(value))
+            if ids:
+                return key, ids
+
+        ids = []
         for result in doc_results:
             doc_id = result.metadata.get("doc_id") or result.chunk_id
             if doc_id and doc_id not in ids:
                 ids.append(str(doc_id))
-        return ids
+        return ("doc_id", ids) if ids else (None, [])
 
     def _merge_doc_filter(
         self,
         filters: dict[str, Any] | None,
+        filter_key: str,
         candidate_doc_ids: list[str],
     ) -> dict[str, Any]:
         merged = dict(filters or {})
-        merged["doc_id"] = {"$in": candidate_doc_ids}
+        merged[filter_key] = {"$in": candidate_doc_ids}
         return merged
 
 

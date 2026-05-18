@@ -1,0 +1,2 @@
+experiment,sample_count,doc_recall@1,doc_recall@3,doc_recall@5,doc_recall@10,doc_mrr@10,doc_ndcg@10,avg_doc_stage_latency_ms
+HIER-DOC,118,0.440678,0.610169,0.694915,0.813559,0.548026,0.611043,138.844

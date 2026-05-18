@@ -26,14 +26,41 @@ vision_llm:
 
 vector_store:
   provider: "chroma"
-  persist_directory: "./data/db/chroma/qwen3e06b"
-  collection_name: "mmlongbench_qwen3e06b"
+  persist_directory: "./data/db/chroma/aisumercamp_qwen3e06b_mineru"
+  collection_name: "aisumercamp_qwen3e06b_mineru"
 
 retrieval:
   dense_top_k: 20
   sparse_top_k: 20
   fusion_top_k: 10
   rrf_k: 60
+
+hierarchical_retrieval:
+  enabled: true
+  data_source:
+    kind: "mineru_cache"
+    cache_root: "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    method_dir: "hybrid_auto"
+    run_mineru_when_cache_missing: false
+  doc_stage:
+    enabled: true
+    collection_name: "aisumercamp_docs"
+    top_k: 10
+    min_profile_length: 120
+    extractor_mode: "rule_first"
+    use_llm_fallback: true
+    fallback_source_chars: 2000
+    llm:
+      provider: "ollama"
+      model: "qcwind/qwen3-8b-instruct-Q4-K-M"
+      base_url: "http://localhost:11436"
+      temperature: 0.0
+      max_tokens: 2048
+  chunk_stage:
+    use_existing_hybrid_search: true
+    restrict_to_candidate_docs: true
+  fallback:
+    allow_global_chunk_search_when_doc_stage_empty: true
 
 rerank:
   enabled: false
@@ -56,10 +83,20 @@ observability:
   structured_logging: true
 
 ingestion:
+  loader: "mineru_cached"
   chunk_size: 1400
   chunk_overlap: 220
   splitter: "semantic"
-  batch_size: 64
+  batch_size: 128
+  mineru:
+    output_dir: "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    backend: "hybrid-auto-engine"
+    model: "MinerU2.5-Pro-2604-1.2B"
+    method: "auto"
+    lang: "ch"
+    formula: true
+    table: true
+    image_analysis: true
   semantic_chunking:
     buffer_size: 2
     breakpoint_threshold_type: "percentile"

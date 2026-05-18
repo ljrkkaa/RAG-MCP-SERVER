@@ -27,13 +27,14 @@ class MockBM25Indexer:
     def __init__(self, index_dir: str = "data/db/bm25"):
         self.index_dir = index_dir
         self._index = {}
-        self._metadata = {}
+        self._metadata = {"num_docs": 3}
         self._loaded_collection = None
+        self.last_query_top_k = None
         
     def load(self, collection: str = "default", trace: Optional[Any] = None) -> bool:
         """Simulate loading an index."""
         self._loaded_collection = collection
-        self._metadata = {"collection": collection}
+        self._metadata = {"collection": collection, "num_docs": 3}
         return True
     
     def query(
@@ -43,6 +44,7 @@ class MockBM25Indexer:
         trace: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Return mock BM25 results."""
+        self.last_query_top_k = top_k
         # Return predetermined results based on query terms
         results = [
             {"chunk_id": "chunk_001", "score": 2.5},
@@ -104,17 +106,17 @@ class MockVectorStore:
             "chunk_001": {
                 "id": "chunk_001",
                 "text": "This is the first chunk about machine learning.",
-                "metadata": {"source_path": "doc1.pdf", "chunk_index": 0}
+                "metadata": {"source_path": "doc1.pdf", "chunk_index": 0, "doc_id": "doc_a", "doc_hash": "hash_a"}
             },
             "chunk_002": {
                 "id": "chunk_002",
                 "text": "This is the second chunk about neural networks.",
-                "metadata": {"source_path": "doc1.pdf", "chunk_index": 1}
+                "metadata": {"source_path": "doc1.pdf", "chunk_index": 1, "doc_id": "doc_a", "doc_hash": "hash_a"}
             },
             "chunk_003": {
                 "id": "chunk_003",
                 "text": "This is the third chunk about deep learning.",
-                "metadata": {"source_path": "doc2.pdf", "chunk_index": 0}
+                "metadata": {"source_path": "doc2.pdf", "chunk_index": 0, "doc_id": "doc_b", "doc_hash": "hash_b"}
             },
         }
     
@@ -258,6 +260,33 @@ class TestSparseRetrieverRetrieve:
         
         assert len(results) == 3
         assert all(isinstance(r, RetrievalResult) for r in results)
+
+    def test_retrieve_applies_metadata_filters(self):
+        """Test retrieval filters BM25 hits by fetched metadata."""
+        bm25 = MockBM25Indexer()
+        vs = MockVectorStore()
+        retriever = SparseRetriever(bm25_indexer=bm25, vector_store=vs)
+
+        results = retriever.retrieve(
+            ["machine", "learning"],
+            filters={"doc_hash": {"$in": ["hash_b"]}},
+        )
+
+        assert [result.chunk_id for result in results] == ["chunk_003"]
+
+    def test_retrieve_expands_bm25_query_when_filters_present(self):
+        """Test filtered retrieval over-fetches BM25 candidates before post-filtering."""
+        bm25 = MockBM25Indexer()
+        vs = MockVectorStore()
+        retriever = SparseRetriever(bm25_indexer=bm25, vector_store=vs)
+
+        retriever.retrieve(
+            ["machine", "learning"],
+            top_k=1,
+            filters={"doc_id": {"$in": ["doc_b"]}},
+        )
+
+        assert bm25.last_query_top_k == 3
     
     def test_retrieve_results_have_correct_fields(self):
         """Test that results have all required fields."""

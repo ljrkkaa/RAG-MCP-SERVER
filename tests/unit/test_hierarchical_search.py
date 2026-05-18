@@ -46,13 +46,13 @@ def test_hierarchical_search_restricts_hybrid_search_to_candidate_doc_ids() -> N
                 chunk_id="doc_a",
                 score=0.8,
                 text="报告画像",
-                metadata={"doc_id": "doc_a", "company_name": "传音控股"},
+                metadata={"doc_id": "doc_a", "doc_hash": "hash_a", "company_name": "传音控股"},
             ),
             RetrievalResult(
                 chunk_id="profile_doc_b",
                 score=0.7,
                 text="报告画像",
-                metadata={"doc_id": "doc_b"},
+                metadata={"doc_id": "doc_b", "doc_hash": "hash_b"},
             ),
         ]
     )
@@ -71,10 +71,33 @@ def test_hierarchical_search_restricts_hybrid_search_to_candidate_doc_ids() -> N
         {
             "query": "传音控股投资评级",
             "top_k": 3,
-            "filters": {"doc_id": {"$in": ["doc_a", "doc_b"]}},
+            "filters": {"doc_hash": {"$in": ["hash_a", "hash_b"]}},
             "return_details": False,
         }
     ]
+
+
+def test_hierarchical_search_falls_back_to_doc_id_when_doc_hash_missing() -> None:
+    doc_retriever = FakeDocumentRetriever(
+        [
+            RetrievalResult(
+                chunk_id="doc_a",
+                score=0.8,
+                text="报告画像",
+                metadata={"doc_id": "doc_a"},
+            ),
+        ]
+    )
+    hybrid = FakeHybridSearch()
+    search = HierarchicalSearch(
+        document_retriever=doc_retriever,
+        hybrid_search=hybrid,
+        config=HierarchicalSearchConfig(enabled=True, doc_top_k=1),
+    )
+
+    search.search("旧索引兼容", top_k=2)
+
+    assert hybrid.calls[0]["filters"] == {"doc_id": {"$in": ["doc_a"]}}
 
 
 def test_hierarchical_search_falls_back_to_global_hybrid_when_doc_stage_empty() -> None:

@@ -170,7 +170,10 @@ def build_train_manifest(
     """Build the required train manifest with source existence and coverage."""
 
     root = resolve_path(pdf_root)
-    indexed = {Path(name).name for name in indexed_filenames}
+    indexed = {
+        source_filename({"source_path": name})
+        for name in indexed_filenames
+    }
     manifest: list[dict[str, Any]] = []
     for sample in samples:
         sample.source_pdf_exists = (root / sample.filename).exists()
@@ -199,9 +202,15 @@ def source_filename(metadata: Mapping[str, Any] | None) -> str:
         metadata.get("source_path")
         or metadata.get("source")
         or metadata.get("filename")
+        or metadata.get("file_name")
         or ""
     )
-    return Path(str(source)).name
+    name = Path(str(source)).name
+    if name.endswith("_origin.pdf"):
+        return name.removesuffix("_origin.pdf") + ".pdf"
+    if name.endswith("_origin.PDF"):
+        return name.removesuffix("_origin.PDF") + ".PDF"
+    return name
 
 
 def compute_retrieval_metrics(

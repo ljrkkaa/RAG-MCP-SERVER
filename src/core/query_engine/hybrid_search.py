@@ -562,6 +562,7 @@ class HybridSearch:
                 keywords=keywords,
                 top_k=self.config.sparse_top_k,
                 collection=collection,
+                filters=filters,
                 trace=trace,
             )
             _elapsed = (time.monotonic() - _t0) * 1000.0

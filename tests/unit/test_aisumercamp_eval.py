@@ -17,6 +17,7 @@ from src.observability.evaluation.aisumercamp_eval import (
     compute_retrieval_metrics,
     load_env_file,
     load_train_samples,
+    source_filename,
     validate_index_paths,
     validate_index_snapshot,
 )
@@ -126,6 +127,25 @@ def test_build_train_manifest_records_pdf_and_index_coverage(tmp_path: Path) -> 
     assert manifest[0]["source_pdf_indexed"] is True
     assert manifest[1]["source_pdf_exists"] is False
     assert manifest[1]["source_pdf_indexed"] is False
+
+
+def test_build_train_manifest_normalizes_origin_pdf_filenames(tmp_path: Path) -> None:
+    pdf_root = tmp_path / "pdfs"
+    pdf_root.mkdir()
+    (pdf_root / "report_a.pdf").write_text("pdf", encoding="utf-8")
+    samples = [EvalSample("train-0001", "report_a.pdf", "1", "Q1", "A1")]
+
+    manifest = build_train_manifest(
+        samples=samples,
+        pdf_root=pdf_root,
+        indexed_filenames={"report_a_origin.pdf"},
+    )
+
+    assert manifest[0]["source_pdf_indexed"] is True
+
+
+def test_source_filename_uses_file_name_and_normalizes_origin_suffix() -> None:
+    assert source_filename({"file_name": "report_a_origin.pdf"}) == "report_a.pdf"
 
 
 def test_compute_retrieval_metrics_uses_filename_hits_and_context_precision() -> None:

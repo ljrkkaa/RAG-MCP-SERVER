@@ -1,0 +1,2 @@
+2398353 2396956 SNl  14.7  0.4    03:38:45 /data/ljr/.local/ollama/bin/ollama runner --ollama-engine --model /data/ljr/.ollama/models/blobs/sha256-a3de86cd1c132c822487ededd47a324c50491393e6565cd14bafa40d0b8e686f --port 37691
+2552584 2395537 SNl   8.4  0.4    03:15:44 /data/ljr/.local/ollama/bin/ollama runner --ollama-engine --model /data/ljr/.ollama/models/blobs/sha256-06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439 --port 43823

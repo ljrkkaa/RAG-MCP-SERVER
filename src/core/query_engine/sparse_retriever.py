@@ -105,6 +105,7 @@ class SparseRetriever:
         keywords: List[str],
         top_k: Optional[int] = None,
         collection: Optional[str] = None,
+        filters: Optional[Dict[str, Any]] = None,
         trace: Optional[Any] = None,
     ) -> List[RetrievalResult]:
         """Retrieve chunks matching the given keywords using BM25.
@@ -113,6 +114,7 @@ class SparseRetriever:
             keywords: List of keywords to search for (typically from QueryProcessor).
             top_k: Maximum number of results to return. If None, uses default_top_k.
             collection: BM25 index collection to query. If None, uses default_collection.
+            filters: Optional metadata filters applied after BM25 scoring.
             trace: Optional TraceContext for observability (reserved for Stage F).
         
         Returns:
@@ -152,9 +154,10 @@ class SparseRetriever:
         
         # Step 2: Query BM25 index
         try:
+            bm25_top_k = self._bm25_top_k_for_filters(effective_top_k, filters)
             bm25_results = self.bm25_indexer.query(
                 query_terms=keywords,
-                top_k=effective_top_k,
+                top_k=bm25_top_k,
                 trace=trace,
             )
         except Exception as e:
@@ -178,6 +181,15 @@ class SparseRetriever:
                 "Check vector store configuration and data availability."
             ) from e
         
+        if filters:
+            bm25_results, records = self._filter_pairs_by_metadata(
+                bm25_results=bm25_results,
+                records=records,
+                filters=filters,
+            )
+            bm25_results = bm25_results[:effective_top_k]
+            records = records[:effective_top_k]
+
         # Step 4: Merge BM25 scores with text/metadata
         results = self._merge_results(bm25_results, records)
         
@@ -287,6 +299,63 @@ class SparseRetriever:
                 continue
         
         return results
+
+    def _bm25_top_k_for_filters(
+        self,
+        effective_top_k: int,
+        filters: Optional[Dict[str, Any]],
+    ) -> int:
+        if not filters:
+            return effective_top_k
+        metadata = getattr(self.bm25_indexer, "_metadata", {}) or {}
+        num_docs = int(metadata.get("num_docs") or 0)
+        if num_docs > 0:
+            return max(effective_top_k, num_docs)
+        return effective_top_k
+
+    def _filter_pairs_by_metadata(
+        self,
+        bm25_results: List[Dict[str, Any]],
+        records: List[Dict[str, Any]],
+        filters: Dict[str, Any],
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        filtered_bm25: List[Dict[str, Any]] = []
+        filtered_records: List[Dict[str, Any]] = []
+        for bm25_result, record in zip(bm25_results, records):
+            metadata = record.get("metadata", {}) if record else {}
+            if self._matches_filters(metadata, filters):
+                filtered_bm25.append(bm25_result)
+                filtered_records.append(record)
+        return filtered_bm25, filtered_records
+
+    def _matches_filters(self, metadata: Dict[str, Any], filters: Dict[str, Any]) -> bool:
+        for key, value in filters.items():
+            if key == "source_path":
+                source = str(metadata.get("source_path", ""))
+                if isinstance(value, dict):
+                    if not self._matches_operator_filter(source, value):
+                        return False
+                elif str(value) not in source:
+                    return False
+            elif isinstance(value, dict):
+                if not self._matches_operator_filter(metadata.get(key), value):
+                    return False
+            elif metadata.get(key) != value:
+                return False
+        return True
+
+    def _matches_operator_filter(self, metadata_value: Any, operator_filter: Dict[str, Any]) -> bool:
+        for operator, expected in operator_filter.items():
+            if operator == "$in":
+                if metadata_value not in expected:
+                    return False
+            elif operator == "$eq":
+                if metadata_value != expected:
+                    return False
+            else:
+                if metadata_value != expected:
+                    return False
+        return True
 
 
 def create_sparse_retriever(
