@@ -13,6 +13,14 @@ uv run python scripts/ingest.py \
   --force \
   -v
 
+.venv/bin/python scripts/ingest.py \
+  --path AISumerCamp_multiModal_RAG/datas/财报数据库 \
+  --collection aisumercamp_e5large_mineru \
+  --config config/experiments/aisumercamp_multilingual_e5_large_mineru.yaml \
+  --force \
+  -v
+
+
 # Ollama local service layout.
 # One service for embedding, one service for qcwind/qwen3-8b-instruct-Q4-K-M.
 #

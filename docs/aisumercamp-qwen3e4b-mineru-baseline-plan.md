@@ -150,6 +150,10 @@ data/db/bm25/aisumercamp_qwen3e4b_mineru/aisumercamp_qwen3e4b_mineru_bm25.json
 | M4B-Q0 | Qwen3 4B | MinerU cached | Dense only | 否 | 测试 4B 纯向量召回 |
 | M4B-Q1 | Qwen3 4B | MinerU cached | Hybrid RRF | 否 | 本轮主实验组 |
 
+执行说明：当前复用的评估入口 `scripts/run_aisumercamp_qwen3e06b_eval.py` 内部仍会把 dense/hybrid
+两组写成 `A06B-Q0` 和 `A06B-Q1`。本轮报告解读时应将它们分别视作 `M4B-Q0` 和 `M4B-Q1`；
+如果后续新增 4B 专用评估脚本，再改为直接输出 `M4B-*` 命名。
+
 固定检索参数：
 
 ```yaml
@@ -300,7 +304,7 @@ ollama pull dengcao/Qwen3-Embedding-4B:Q4_K_M
 
 1. `results/qwen3_4b/report.md` 存在。
 2. `results/qwen3_4b/index_validation.json` 状态为 `valid`。
-3. `retrieval_metrics.csv` 同时包含 `M4B-Q0` 与 `M4B-Q1` 或等价的 dense/hybrid 两组指标。
+3. `retrieval_metrics.csv` 同时包含 dense 与 hybrid 两组指标；若复用现有脚本，实验组名会显示为 `A06B-Q0` / `A06B-Q1`，报告中需按 `M4B-Q0` / `M4B-Q1` 解读。
 4. `badcases.jsonl` 能区分 `ranking_error` 与 `retrieval_miss`。
 5. 报告明确说明 4B 相对 0.6B MinerU baseline 是否提升。
 6. 报告明确给出是否继续做 4B rerank / hierarchical 的建议。
