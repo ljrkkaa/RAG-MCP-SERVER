@@ -115,8 +115,9 @@ class SparseEncoder:
                     f"Chunk at index {i} (id={chunk.id}) has empty or whitespace-only text"
                 )
             
-            # Tokenize and count terms
-            terms = self._tokenize(chunk.text)
+            # BM25 can index contextualized text while generation still uses raw chunk.text.
+            source_text = chunk.metadata.get("index_text") or chunk.text
+            terms = self._tokenize(source_text)
             term_frequencies = Counter(terms)
             
             # Build statistics dict
@@ -144,20 +145,14 @@ class SparseEncoder:
         Returns:
             List of valid terms
         """
-        tokens: List[str] = []
-
-        # Use jieba to segment the text (handles both Chinese and English)
-        raw_tokens = jieba.lcut(text)
-
-        # Clean tokens: keep only alphanumeric and Chinese characters
-        for token in raw_tokens:
-            token = token.strip()
-            if not token:
-                continue
-            # Skip pure punctuation / whitespace
-            if re.fullmatch(r'[\s\W]+', token, re.UNICODE):
-                continue
-            tokens.append(token)
+        ascii_like = re.findall(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*", text)
+        scrubbed = re.sub(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*", " ", text)
+        chinese_tokens = [
+            token.strip()
+            for token in jieba.lcut(scrubbed)
+            if token.strip() and not re.fullmatch(r'[\s\W]+', token, re.UNICODE)
+        ]
+        tokens: List[str] = ascii_like + chinese_tokens
         
         # Apply lowercase if configured
         if self.lowercase:

@@ -514,6 +514,10 @@ class BM25Indexer:
             Path to index file
         """
         return self.index_dir / f"{collection}_bm25.json"
+
+    def get_index_path(self, collection: str = "default") -> Path:
+        """Public helper for callers that need the persisted index path."""
+        return self._get_index_path(collection)
     
     def _save(self, collection: str) -> None:
         """Save index to disk.

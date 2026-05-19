@@ -70,6 +70,26 @@ def test_encode_single_chunk():
     assert results[0]["unique_terms"] == 2
 
 
+def test_encode_prefers_index_text_when_present():
+    """Test that sparse indexing uses contextual index text when available."""
+    encoder = SparseEncoder()
+    chunks = [
+        Chunk(
+            id="1",
+            text="raw body",
+            metadata={
+                "source_path": "test.txt",
+                "index_text": "company 传音控股 raw body",
+            },
+        )
+    ]
+
+    results = encoder.encode(chunks)
+
+    assert "company" in results[0]["term_frequencies"]
+    assert "raw" in results[0]["term_frequencies"]
+
+
 def test_encode_multiple_chunks():
     """Test encoding multiple chunks."""
     encoder = SparseEncoder()

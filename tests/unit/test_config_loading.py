@@ -249,6 +249,10 @@ def test_load_settings_with_hierarchical_retrieval_block(tmp_path: Path) -> None
       chunk_stage:
         use_existing_hybrid_search: true
         restrict_to_candidate_docs: true
+        mode: candidate_union
+        global_fallback_top_k: 10
+        doc_candidate_boost: 0.05
+        per_doc_cap: 2
       fallback:
         allow_global_chunk_search_when_doc_stage_empty: true
     """
@@ -266,6 +270,10 @@ def test_load_settings_with_hierarchical_retrieval_block(tmp_path: Path) -> None
     assert settings.hierarchical_retrieval.doc_stage.top_k == 10
     assert settings.hierarchical_retrieval.doc_stage.use_llm_fallback is True
     assert settings.hierarchical_retrieval.doc_stage.fallback_source_chars == 2000
+    assert settings.hierarchical_retrieval.chunk_stage.mode == "candidate_union"
+    assert settings.hierarchical_retrieval.chunk_stage.global_fallback_top_k == 10
+    assert settings.hierarchical_retrieval.chunk_stage.doc_candidate_boost == 0.05
+    assert settings.hierarchical_retrieval.chunk_stage.per_doc_cap == 2
     assert settings.hierarchical_retrieval.doc_stage.llm == {
         "provider": "ollama",
         "model": "qcwind/qwen3-8b-instruct-Q4-K-M",

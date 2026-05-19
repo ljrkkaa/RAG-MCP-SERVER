@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +16,10 @@ class HierarchicalSearchConfig:
     restrict_to_candidate_docs: bool = True
     allow_global_chunk_search_when_doc_stage_empty: bool = True
     candidate_filter_key: str | None = None
+    chunk_stage_mode: str = "hard_filter"
+    global_fallback_top_k: int = 10
+    doc_candidate_boost: float = 0.05
+    per_doc_cap: int = 2
 
 
 class HierarchicalSearch:
@@ -68,6 +73,17 @@ class HierarchicalSearch:
                 return_details=return_details,
             )
 
+        if self.config.chunk_stage_mode == "candidate_union":
+            return self._search_candidate_union(
+                query=query,
+                top_k=top_k,
+                filters=filters,
+                trace=trace,
+                return_details=return_details,
+                filter_key=filter_key,
+                candidate_doc_ids=candidate_doc_ids,
+            )
+
         restricted_filters = self._merge_doc_filter(filters, filter_key, candidate_doc_ids)
         return self.hybrid_search.search(
             query=query,
@@ -113,6 +129,127 @@ class HierarchicalSearch:
         merged[filter_key] = {"$in": candidate_doc_ids}
         return merged
 
+    def _search_candidate_union(
+        self,
+        query: str,
+        top_k: int | None,
+        filters: dict[str, Any] | None,
+        trace: Any | None,
+        return_details: bool,
+        filter_key: str,
+        candidate_doc_ids: list[str],
+    ):
+        effective_top_k = top_k
+        restricted_filters = self._merge_doc_filter(filters, filter_key, candidate_doc_ids)
+        restricted_detail = self.hybrid_search.search(
+            query=query,
+            top_k=effective_top_k,
+            filters=restricted_filters,
+            trace=trace,
+            return_details=True,
+        )
+        global_detail = self.hybrid_search.search(
+            query=query,
+            top_k=self.config.global_fallback_top_k,
+            filters=filters,
+            trace=trace,
+            return_details=True,
+        )
+
+        merged_results = self._merge_candidate_union_results(
+            restricted_results=self._extract_results(restricted_detail),
+            global_results=self._extract_results(global_detail),
+            candidate_doc_ids=candidate_doc_ids,
+            filter_key=filter_key,
+            top_k=effective_top_k,
+        )
+
+        if return_details and hasattr(restricted_detail, "results"):
+            restricted_detail.results = merged_results
+            return restricted_detail
+        return merged_results
+
+    def _extract_results(self, result_or_detail: Any) -> list[RetrievalResult]:
+        if hasattr(result_or_detail, "results"):
+            return list(result_or_detail.results)
+        return list(result_or_detail or [])
+
+    def _merge_candidate_union_results(
+        self,
+        restricted_results: Iterable[RetrievalResult],
+        global_results: Iterable[RetrievalResult],
+        candidate_doc_ids: list[str],
+        filter_key: str,
+        top_k: int | None,
+    ) -> list[RetrievalResult]:
+        by_chunk_id: dict[str, RetrievalResult] = {}
+        source_map: dict[str, set[str]] = {}
+        candidate_id_set = {str(value) for value in candidate_doc_ids}
+
+        def register(result: RetrievalResult, source: str) -> None:
+            cloned = RetrievalResult(
+                chunk_id=result.chunk_id,
+                score=float(result.score),
+                text=result.text,
+                metadata=dict(result.metadata or {}),
+            )
+            if cloned.chunk_id not in by_chunk_id:
+                by_chunk_id[cloned.chunk_id] = cloned
+                source_map[cloned.chunk_id] = {source}
+                return
+
+            source_map[cloned.chunk_id].add(source)
+            if cloned.score > by_chunk_id[cloned.chunk_id].score:
+                by_chunk_id[cloned.chunk_id] = cloned
+
+        for result in restricted_results:
+            register(result, "doc_restricted")
+        for result in global_results:
+            register(result, "global_flat")
+
+        ranked: list[RetrievalResult] = []
+        for chunk_id, result in by_chunk_id.items():
+            sources = source_map[chunk_id]
+            source_label = "both" if len(sources) > 1 else next(iter(sources))
+            metadata = dict(result.metadata or {})
+            candidate_keys = [filter_key, "doc_hash", "doc_id"]
+            doc_stage_hit = source_label in {"doc_restricted", "both"} or any(
+                metadata.get(key) is not None and str(metadata.get(key)) in candidate_id_set
+                for key in candidate_keys
+            )
+            if doc_stage_hit:
+                result.score += self.config.doc_candidate_boost
+            metadata["candidate_source"] = source_label
+            metadata["doc_stage_hit"] = doc_stage_hit
+            ranked.append(
+                RetrievalResult(
+                    chunk_id=result.chunk_id,
+                    score=result.score,
+                    text=result.text,
+                    metadata=metadata,
+                )
+            )
+
+        ranked.sort(key=lambda item: item.score, reverse=True)
+        capped = self._apply_per_doc_cap(ranked)
+        return capped[:top_k] if top_k is not None else capped
+
+    def _apply_per_doc_cap(self, results: list[RetrievalResult]) -> list[RetrievalResult]:
+        counts: dict[str, int] = {}
+        capped: list[RetrievalResult] = []
+        for result in results:
+            doc_key = str(
+                result.metadata.get("doc_hash")
+                or result.metadata.get("doc_id")
+                or result.chunk_id
+            )
+            count = counts.get(doc_key, 0)
+            if count >= self.config.per_doc_cap:
+                continue
+            counts[doc_key] = count + 1
+            capped.append(result)
+        return capped
+
 
 def wrap_hybrid_search_with_hierarchy(
     settings: Any,
@@ -146,5 +283,9 @@ def wrap_hybrid_search_with_hierarchy(
             allow_global_chunk_search_when_doc_stage_empty=(
                 hierarchical.fallback.allow_global_chunk_search_when_doc_stage_empty
             ),
+            chunk_stage_mode=hierarchical.chunk_stage.mode,
+            global_fallback_top_k=hierarchical.chunk_stage.global_fallback_top_k,
+            doc_candidate_boost=hierarchical.chunk_stage.doc_candidate_boost,
+            per_doc_cap=hierarchical.chunk_stage.per_doc_cap,
         ),
     )

@@ -21,6 +21,9 @@ def test_document_profiler_uses_pdf_filename_for_title_and_date() -> None:
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "传音控股",
+          "report_date": "2025-07-16",
+          "report_type": "公司研究报告",
           "toc_keywords": "全球化布局, 多元化品类扩张, 风险提示",
           "abstract": "报告总结传音控股全球化布局、多元化品类扩张和生态链延伸带来的成长空间。",
           "key_metrics": "主营收入, 净利润, ROE, CAGR"
@@ -51,22 +54,23 @@ def test_document_profiler_uses_pdf_filename_for_title_and_date() -> None:
     assert profile.metadata["cache_doc_id"].startswith("cache_")
     assert profile.metadata["document_title"] == "传音控股-公司研究报告-25071636页"
     assert profile.metadata["report_date"] == "2025-07-16"
-    assert "company_name" not in profile.metadata
+    assert profile.metadata["company_name"] == "传音控股"
+    assert profile.metadata["report_type"] == "公司研究报告"
+    assert profile.metadata["report_year"] == "2025"
     assert profile.metadata["toc_keywords"] == "全球化布局, 多元化品类扩张, 风险提示"
     assert profile.metadata["key_metrics"] == "主营收入, 净利润, ROE, CAGR"
     assert profile.text.splitlines()[0] == "报告标题：传音控股-公司研究报告-25071636页"
-    assert "公司：" not in profile.text
-    assert "股票代码：" not in profile.text
-    assert "机构：" not in profile.text
-    assert "报告类型：" not in profile.text
-    assert "行业：" not in profile.text
-    assert "评级：" not in profile.text
+    assert "公司：传音控股" in profile.text
+    assert "报告类型：公司研究报告" in profile.text
 
 
 def test_document_profiler_uses_markdown_filename_for_title() -> None:
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "广联达",
+          "report_date": "2025-06-03",
+          "report_type": "公司动态报告",
           "toc_keywords": "造价云化, 施工产品, AI应用",
           "abstract": "报告概括广联达业务触底反转以及 AI 对软件产品矩阵的拉动。",
           "key_metrics": "营业收入, 毛利率"
@@ -92,6 +96,9 @@ def test_document_profiler_extracts_month_date_from_filename_title() -> None:
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "",
+          "report_date": "2018年10月",
+          "report_type": "指数报告",
           "toc_keywords": "消费升级, 食品消费, 城市消费",
           "abstract": "报告总结伊利中国消费升级指数，覆盖食品饮料、品质消费和城市消费结构。",
           "key_metrics": "消费升级指数, 消费指数"
@@ -111,16 +118,18 @@ def test_document_profiler_extracts_month_date_from_filename_title() -> None:
 
     assert profile.metadata["document_title"] == "财新2018年10月伊利中国消费升级指数报告18页"
     assert profile.metadata["report_date"] == "2018-10"
-    assert "company_name" not in profile.metadata
+    assert profile.metadata["company_name"] == "未明确"
+    assert profile.metadata["report_type"] == "指数报告"
     assert profile.metadata["toc_keywords"] == "消费升级, 食品消费, 城市消费"
 
 
-def test_document_profiler_uses_llm_summary_fields_even_when_rules_can_extract() -> None:
+def test_document_profiler_uses_llm_business_fields_with_normalization() -> None:
     llm = FakeProfileLLM(
         """
         {
-          "company_name": "不应保留",
-          "report_date": "2099-01-01",
+          "company_name": "  传音控股  ",
+          "report_date": "2025年07月16日",
+          "report_type": "  公司研究报告  ",
           "toc_keywords": "模型关键词",
           "abstract": "模型摘要",
           "key_metrics": "模型指标"
@@ -137,8 +146,10 @@ def test_document_profiler_uses_llm_summary_fields_even_when_rules_can_extract()
 
     profile = DocumentProfiler(llm=llm, use_llm_fallback=True).build(document)
 
-    assert "company_name" not in profile.metadata
+    assert profile.metadata["company_name"] == "传音控股"
     assert profile.metadata["report_date"] == "2025-07-16"
+    assert profile.metadata["report_type"] == "公司研究报告"
+    assert profile.metadata["report_year"] == "2025"
     assert profile.metadata["toc_keywords"] == "模型关键词"
     assert profile.metadata["abstract"] == "模型摘要"
     assert profile.metadata["key_metrics"] == "模型指标"
@@ -148,6 +159,9 @@ def test_document_profiler_limits_llm_prompt_to_first_window() -> None:
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "",
+          "report_date": "",
+          "report_type": "专题观察",
           "toc_keywords": "大模型训练, 推理芯片, 数据中心",
           "abstract": "报告围绕大模型训练、推理芯片和数据中心能耗，概括算力基础设施建设节奏。",
           "key_metrics": "算力需求, 能耗, 服务器集群"
@@ -171,9 +185,11 @@ def test_document_profiler_limits_llm_prompt_to_first_window() -> None:
     assert profile.metadata["report_date"] == "未明确"
     assert profile.metadata["toc_keywords"] == "大模型训练, 推理芯片, 数据中心"
     assert "超过两千字后不应进入提示" not in llm.messages[0][1].content
+    assert "文件名常见模式可能包含以下线索" in llm.messages[0][1].content
+    assert "company_name" in llm.messages[0][1].content
     assert list(_business_profile_keys(profile.metadata)) == [
+        "report_type",
         "document_title",
-        "report_date",
         "toc_keywords",
         "abstract",
         "key_metrics",
@@ -184,6 +200,9 @@ def test_document_profiler_disables_thinking_and_uses_configured_token_budget() 
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "",
+          "report_date": "",
+          "report_type": "",
           "toc_keywords": "关键词",
           "abstract": "摘要",
           "key_metrics": "指标"
@@ -231,6 +250,9 @@ def test_document_profiler_does_not_rule_fill_missing_llm_fields() -> None:
     llm = FakeProfileLLM(
         """
         {
+          "company_name": "",
+          "report_date": "",
+          "report_type": "",
           "abstract": "模型只返回摘要，其余字段应该保持未明确。"
         }
         """
@@ -251,10 +273,42 @@ def test_document_profiler_does_not_rule_fill_missing_llm_fields() -> None:
     profile = DocumentProfiler(llm=llm, use_llm_fallback=True).build(document)
 
     assert profile.metadata["document_title"] == "传音控股-公司研究报告-25071636页"
-    assert profile.metadata["report_date"] == "2025-07-16"
+    assert profile.metadata["report_date"] == "未明确"
+    assert profile.metadata["company_name"] == "未明确"
+    assert profile.metadata["report_type"] == "未明确"
+    assert profile.metadata["report_year"] == "未明确"
     assert profile.metadata["abstract"] == "模型只返回摘要，其余字段应该保持未明确。"
     assert profile.metadata["toc_keywords"] == "未明确"
     assert profile.metadata["key_metrics"] == "未明确"
+
+
+def test_document_profiler_normalizes_compact_structured_date() -> None:
+    llm = FakeProfileLLM(
+        """
+        {
+          "company_name": "广联达",
+          "report_date": "20200821",
+          "report_type": "公司研究报告",
+          "toc_keywords": "产品矩阵, 数字建造, SaaS",
+          "abstract": "摘要",
+          "key_metrics": "收入, 利润"
+        }
+        """
+    )
+    document = Document(
+        id="doc_compact_date",
+        text="# 正文",
+        metadata={
+            "source_path": "data/mineru/sample/hybrid_auto/公司研究广联达-波士顿产品矩阵接力成长-2020082139页.pdf"
+        },
+    )
+
+    profile = DocumentProfiler(llm=llm, use_llm_fallback=True).build(document)
+
+    assert profile.metadata["company_name"] == "广联达"
+    assert profile.metadata["report_type"] == "公司研究报告"
+    assert profile.metadata["report_date"] == "2020-08-21"
+    assert profile.metadata["report_year"] == "2020"
 
 
 def _business_profile_keys(metadata: dict) -> list[str]:
@@ -269,4 +323,20 @@ def _business_profile_keys(metadata: dict) -> list[str]:
         "mineru_output_dir",
         "profile_version",
     }
-    return [key for key in metadata if key not in internal]
+    ordered = [
+        "company_name",
+        "report_year",
+        "report_type",
+        "document_title",
+        "report_date",
+        "toc_keywords",
+        "abstract",
+        "key_metrics",
+        "stock_code",
+        "broker_name",
+    ]
+    return [
+        key
+        for key in ordered
+        if key in metadata and key not in internal and metadata.get(key) != "未明确"
+    ]

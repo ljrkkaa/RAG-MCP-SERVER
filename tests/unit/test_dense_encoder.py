@@ -102,6 +102,29 @@ def test_encode_single_chunk():
     assert embedding.call_history[0] == ["Hello world"]
 
 
+def test_encode_prefers_index_text_when_present():
+    """Test that indexing can use contextual text without mutating chunk.text."""
+    embedding = FakeEmbedding(dimension=4)
+    encoder = DenseEncoder(embedding, batch_size=10)
+
+    chunks = [
+        Chunk(
+            id="1",
+            text="raw body",
+            metadata={
+                "source_path": "test.pdf",
+                "index_text": "company: 传音控股\nbody: raw body",
+            },
+        )
+    ]
+
+    vectors = encoder.encode(chunks)
+
+    assert len(vectors) == 1
+    assert embedding.call_history[0] == ["company: 传音控股\nbody: raw body"]
+    assert chunks[0].text == "raw body"
+
+
 def test_encode_multiple_chunks():
     """Test encoding multiple chunks in single batch."""
     embedding = FakeEmbedding(dimension=8)

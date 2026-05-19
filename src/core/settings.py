@@ -212,6 +212,10 @@ class RetrievalSettings:
     sparse_top_k: int
     fusion_top_k: int
     rrf_k: int
+    filter_overfetch_multiplier: int = 4
+    filter_overfetch_max: int = 300
+    filter_second_pass_multiplier: int = 2
+    bm25_reload_policy: str = "mtime"
 
 
 @dataclass(frozen=True)
@@ -238,6 +242,10 @@ class HierarchicalRetrievalDocStageSettings:
 class HierarchicalRetrievalChunkStageSettings:
     use_existing_hybrid_search: bool = True
     restrict_to_candidate_docs: bool = True
+    mode: str = "hard_filter"
+    global_fallback_top_k: int = 10
+    doc_candidate_boost: float = 0.05
+    per_doc_cap: int = 2
 
 
 @dataclass(frozen=True)
@@ -444,6 +452,10 @@ class Settings:
                     restrict_to_candidate_docs=bool(
                         chunk_stage.get("restrict_to_candidate_docs", True)
                     ),
+                    mode=str(chunk_stage.get("mode", "hard_filter")),
+                    global_fallback_top_k=int(chunk_stage.get("global_fallback_top_k", 10)),
+                    doc_candidate_boost=float(chunk_stage.get("doc_candidate_boost", 0.05)),
+                    per_doc_cap=int(chunk_stage.get("per_doc_cap", 2)),
                 ),
                 fallback=HierarchicalRetrievalFallbackSettings(
                     allow_global_chunk_search_when_doc_stage_empty=bool(
@@ -487,6 +499,12 @@ class Settings:
                 sparse_top_k=_require_int(retrieval, "sparse_top_k", "retrieval"),
                 fusion_top_k=_require_int(retrieval, "fusion_top_k", "retrieval"),
                 rrf_k=_require_int(retrieval, "rrf_k", "retrieval"),
+                filter_overfetch_multiplier=int(retrieval.get("filter_overfetch_multiplier", 4)),
+                filter_overfetch_max=int(retrieval.get("filter_overfetch_max", 300)),
+                filter_second_pass_multiplier=int(
+                    retrieval.get("filter_second_pass_multiplier", 2)
+                ),
+                bm25_reload_policy=str(retrieval.get("bm25_reload_policy", "mtime")),
             ),
             rerank=RerankSettings(
                 enabled=_require_bool(rerank, "enabled", "rerank"),

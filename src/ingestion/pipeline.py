@@ -36,6 +36,7 @@ from src.ingestion.embedding.dense_encoder import DenseEncoder
 from src.ingestion.embedding.sparse_encoder import SparseEncoder
 from src.ingestion.embedding.batch_processor import BatchProcessor
 from src.ingestion.transform.chunk_refiner import ChunkRefiner
+from src.ingestion.transform.contextual_index_text import ContextualIndexTextBuilder
 from src.ingestion.transform.document_profiler import DocumentProfiler
 from src.ingestion.transform.image_captioner import ImageCaptioner
 from src.ingestion.transform.metadata_enricher import MetadataEnricher
@@ -160,6 +161,8 @@ class IngestionPipeline:
         self.image_captioner = ImageCaptioner(settings)
         has_vision = self.image_captioner.llm is not None
         logger.info(f"  ✓ ImageCaptioner initialized (vision_enabled={has_vision})")
+        self.contextual_index_text_builder = ContextualIndexTextBuilder()
+        logger.info("  ✓ ContextualIndexTextBuilder initialized")
 
         self.document_profiler = self._create_document_profiler(settings)
         self.document_vector_upserter = None
@@ -413,11 +416,18 @@ class IngestionPipeline:
             chunks = self.image_captioner.transform(chunks, trace)
             captioned = sum(1 for c in chunks if c.metadata.get("image_captions"))
             logger.info(f"      Chunks with captions: {captioned}")
+
+            # 4d: Contextual index text
+            logger.info("  4d. Contextual Index Text...")
+            chunks = self.contextual_index_text_builder.transform(chunks)
+            contextualized = sum(1 for c in chunks if c.metadata.get("index_text"))
+            logger.info(f"      Chunks with index_text: {contextualized}")
             
             stages["transform"] = {
                 "chunk_refiner": {"llm": refined_by_llm, "rule": refined_by_rule},
                 "metadata_enricher": {"llm": enriched_by_llm, "rule": enriched_by_rule},
-                "image_captioner": {"captioned_chunks": captioned}
+                "image_captioner": {"captioned_chunks": captioned},
+                "contextual_index_text": {"contextualized_chunks": contextualized},
             }
             _elapsed_transform = (time.monotonic() - _t0_transform) * 1000.0
             if trace is not None:
@@ -439,6 +449,7 @@ class IngestionPipeline:
                             "title": c.metadata.get("title", ""),
                             "tags": c.metadata.get("tags", []),
                             "summary": c.metadata.get("summary", ""),
+                            "index_text_version": c.metadata.get("index_text_version", ""),
                         }
                         for c in chunks
                     ],

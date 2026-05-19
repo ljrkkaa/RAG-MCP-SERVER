@@ -90,6 +90,7 @@ class MockSparseRetriever:
         keywords: List[str],
         top_k: int = 10,
         collection: Optional[str] = None,
+        filters: Optional[Dict[str, Any]] = None,
         trace: Optional[Any] = None,
     ) -> List[RetrievalResult]:
         self.call_count += 1

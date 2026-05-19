@@ -567,12 +567,18 @@ class HybridSearch:
             )
             _elapsed = (time.monotonic() - _t0) * 1000.0
             if trace is not None:
+                sparse_diagnostics = getattr(
+                    self.sparse_retriever,
+                    "last_query_diagnostics",
+                    {},
+                ) or {}
                 trace.record_stage("sparse_retrieval", {
                     "method": "bm25",
                     "keyword_count": len(keywords),
                     "top_k": self.config.sparse_top_k,
                     "result_count": len(results) if results else 0,
                     "chunks": _snapshot_results(results),
+                    **sparse_diagnostics,
                 }, elapsed_ms=_elapsed)
             return results, None
         except Exception as e:

@@ -38,6 +38,14 @@ class TestBM25IndexerBasics:
         assert indexer.k1 == 2.0
         assert indexer.b == 0.5
         assert os.path.normpath(str(indexer.index_dir)) == os.path.normpath("custom/path")
+
+    def test_get_index_path_returns_collection_json_path(self, tmp_path):
+        """Test helper for sparse retriever cache signature lookup."""
+        indexer = BM25Indexer(index_dir=str(tmp_path))
+
+        path = indexer.get_index_path("demo")
+
+        assert path == tmp_path / "demo_bm25.json"
     
     def test_indexer_initialization_invalid_k1(self):
         """Test that invalid k1 raises ValueError."""

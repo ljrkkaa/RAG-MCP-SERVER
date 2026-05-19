@@ -99,8 +99,8 @@ class DenseEncoder:
         if not chunks:
             raise ValueError("Cannot encode empty chunks list")
         
-        # Extract text from chunks
-        texts = [chunk.text for chunk in chunks]
+        # Indexing can use contextualized text without mutating retrieval/generation text.
+        texts = [chunk.metadata.get("index_text") or chunk.text for chunk in chunks]
         
         # Validate that all texts are non-empty
         for i, text in enumerate(texts):

@@ -51,6 +51,10 @@ retrieval:
   sparse_top_k: 20
   fusion_top_k: 10
   rrf_k: 60  # RRF constant
+  filter_overfetch_multiplier: 4
+  filter_overfetch_max: 300
+  filter_second_pass_multiplier: 2
+  bm25_reload_policy: "mtime"
 
 # =============================================================================
 # Hierarchical Retrieval Configuration

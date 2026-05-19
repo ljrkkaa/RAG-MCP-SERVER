@@ -9,9 +9,12 @@ Tests cover:
 - Error handling and edge cases
 """
 
-import pytest
+import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from src.core.query_engine.sparse_retriever import SparseRetriever, create_sparse_retriever
 from src.core.types import RetrievalResult
@@ -30,12 +33,17 @@ class MockBM25Indexer:
         self._metadata = {"num_docs": 3}
         self._loaded_collection = None
         self.last_query_top_k = None
+        self.load_call_count = 0
         
     def load(self, collection: str = "default", trace: Optional[Any] = None) -> bool:
         """Simulate loading an index."""
+        self.load_call_count += 1
         self._loaded_collection = collection
         self._metadata = {"collection": collection, "num_docs": 3}
         return True
+
+    def get_index_path(self, collection: str = "default") -> Path:
+        return Path(self.index_dir) / f"{collection}_bm25.json"
     
     def query(
         self,
@@ -154,6 +162,10 @@ class MockSettings:
     def __init__(self, sparse_top_k: int = 15):
         self.retrieval = MagicMock()
         self.retrieval.sparse_top_k = sparse_top_k
+        self.retrieval.filter_overfetch_multiplier = 4
+        self.retrieval.filter_overfetch_max = 300
+        self.retrieval.filter_second_pass_multiplier = 2
+        self.retrieval.bm25_reload_policy = "mtime"
 
 
 # ============================================================================
@@ -276,17 +288,20 @@ class TestSparseRetrieverRetrieve:
 
     def test_retrieve_expands_bm25_query_when_filters_present(self):
         """Test filtered retrieval over-fetches BM25 candidates before post-filtering."""
+        settings = MockSettings()
+        settings.retrieval.filter_overfetch_multiplier = 4
+        settings.retrieval.filter_overfetch_max = 8
         bm25 = MockBM25Indexer()
         vs = MockVectorStore()
-        retriever = SparseRetriever(bm25_indexer=bm25, vector_store=vs)
+        retriever = SparseRetriever(settings=settings, bm25_indexer=bm25, vector_store=vs)
 
         retriever.retrieve(
             ["machine", "learning"],
-            top_k=1,
+            top_k=3,
             filters={"doc_id": {"$in": ["doc_b"]}},
         )
 
-        assert bm25.last_query_top_k == 3
+        assert bm25.last_query_top_k == 8
     
     def test_retrieve_results_have_correct_fields(self):
         """Test that results have all required fields."""
@@ -497,34 +512,60 @@ class TestCreateSparseRetriever:
 class TestSparseRetrieverIndexLoading:
     """Tests for BM25 index loading behavior."""
     
-    def test_index_loaded_once_per_collection(self):
-        """Test that index is only loaded once per collection."""
-        bm25 = MockBM25Indexer()
+    def test_index_loaded_once_per_collection(self, tmp_path: Path):
+        """Test that index is only loaded once when file signature is unchanged."""
+        bm25 = MockBM25Indexer(index_dir=str(tmp_path))
         vs = MockVectorStore()
-        retriever = SparseRetriever(bm25_indexer=bm25, vector_store=vs)
-        
-        # First call should load the index
+        retriever = SparseRetriever(
+            settings=MockSettings(),
+            bm25_indexer=bm25,
+            vector_store=vs,
+        )
+        (tmp_path / "test_col_bm25.json").write_text("{}", encoding="utf-8")
+
         retriever.retrieve(["test"], collection="test_col")
-        assert bm25._loaded_collection == "test_col"
-        
-        # Second call with same collection should not reload
-        bm25._loaded_collection = "test_col"  # Mark as loaded
         retriever.retrieve(["test"], collection="test_col")
+
         assert bm25._loaded_collection == "test_col"
-    
-    def test_index_reloaded_for_different_collection(self):
+        assert bm25.load_call_count == 1
+
+    def test_index_reloaded_for_different_collection(self, tmp_path: Path):
         """Test that index is reloaded for different collection."""
-        bm25 = MockBM25Indexer()
+        bm25 = MockBM25Indexer(index_dir=str(tmp_path))
         vs = MockVectorStore()
-        retriever = SparseRetriever(bm25_indexer=bm25, vector_store=vs)
-        
-        # Load first collection
+        retriever = SparseRetriever(
+            settings=MockSettings(),
+            bm25_indexer=bm25,
+            vector_store=vs,
+        )
+        (tmp_path / "col_a_bm25.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "col_b_bm25.json").write_text("{}", encoding="utf-8")
+
         retriever.retrieve(["test"], collection="col_a")
         assert bm25._metadata.get("collection") == "col_a"
-        
-        # Load different collection
         retriever.retrieve(["test"], collection="col_b")
+
         assert bm25._metadata.get("collection") == "col_b"
+        assert bm25.load_call_count == 2
+
+    def test_index_reloaded_when_file_signature_changes(self, tmp_path: Path):
+        """Test that mtime/size changes force a reload."""
+        bm25 = MockBM25Indexer(index_dir=str(tmp_path))
+        vs = MockVectorStore()
+        retriever = SparseRetriever(
+            settings=MockSettings(),
+            bm25_indexer=bm25,
+            vector_store=vs,
+        )
+        index_path = tmp_path / "demo_bm25.json"
+        index_path.write_text("{}", encoding="utf-8")
+
+        retriever.retrieve(["test"], collection="demo")
+        os.utime(index_path, None)
+        index_path.write_text('{"changed": true}', encoding="utf-8")
+        retriever.retrieve(["test"], collection="demo")
+
+        assert bm25.load_call_count == 2
 
 
 # ============================================================================

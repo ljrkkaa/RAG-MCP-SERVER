@@ -31,7 +31,27 @@ class FakeDenseRetriever:
 
 
 class FakeSparseRetriever:
-    def retrieve(self, *, keywords: List[str], top_k: int, collection=None, trace=None) -> List[RetrievalResult]:
+    def __init__(self) -> None:
+        self.last_query_diagnostics = {}
+
+    def retrieve(
+        self,
+        *,
+        keywords: List[str],
+        top_k: int,
+        collection=None,
+        filters=None,
+        trace=None,
+    ) -> List[RetrievalResult]:
+        self.last_query_diagnostics = {
+            "bm25_loaded_from_cache": True,
+            "bm25_load_ms": 0.0,
+            "bm25_requested_top_k": top_k,
+            "bm25_filter_input_count": 2,
+            "bm25_filter_kept_count": 2,
+            "bm25_filter_overfetch_multiplier": 4,
+            "bm25_filter_overfetch_max": 300,
+        }
         return [
             RetrievalResult(chunk_id="s1", score=0.85, text="sparse result 1", metadata={}),
             RetrievalResult(chunk_id="s2", score=0.75, text="sparse result 2", metadata={}),
@@ -108,6 +128,15 @@ class TestHybridSearchTrace:
         engine.search("hello world", trace=trace)
         stage_names = [s["stage"] for s in trace.stages]
         assert "sparse_retrieval" in stage_names
+
+    def test_sparse_retrieval_stage_includes_bm25_diagnostics(self) -> None:
+        engine = self._build_engine()
+        trace = TraceContext(trace_type="query")
+        engine.search("hello world", trace=trace)
+        sparse_entry = next(s for s in trace.stages if s["stage"] == "sparse_retrieval")
+
+        assert "bm25_loaded_from_cache" in sparse_entry["data"]
+        assert "bm25_requested_top_k" in sparse_entry["data"]
 
     def test_search_records_fusion_stage(self) -> None:
         engine = self._build_engine()

@@ -8,6 +8,8 @@ Search Engine, complementing the DenseRetriever's semantic search.
 from __future__ import annotations
 
 import logging
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from src.core.types import RetrievalResult
@@ -85,6 +87,14 @@ class SparseRetriever:
         self.bm25_indexer = bm25_indexer
         self.vector_store = vector_store
         self.default_collection = default_collection
+        self.filter_overfetch_multiplier = 4
+        self.filter_overfetch_max = 300
+        self.filter_second_pass_multiplier = 2
+        self.bm25_reload_policy = "mtime"
+        self._loaded_collection: Optional[str] = None
+        self._loaded_index_path: Optional[Path] = None
+        self._loaded_index_signature: Optional[tuple[int, int]] = None
+        self.last_query_diagnostics: Dict[str, Any] = {}
         
         # Extract default_top_k from settings if available
         self.default_top_k = default_top_k
@@ -93,6 +103,18 @@ class SparseRetriever:
             if retrieval_config is not None:
                 self.default_top_k = getattr(
                     retrieval_config, 'sparse_top_k', default_top_k
+                )
+                self.filter_overfetch_multiplier = int(
+                    getattr(retrieval_config, 'filter_overfetch_multiplier', 4)
+                )
+                self.filter_overfetch_max = int(
+                    getattr(retrieval_config, 'filter_overfetch_max', 300)
+                )
+                self.filter_second_pass_multiplier = int(
+                    getattr(retrieval_config, 'filter_second_pass_multiplier', 2)
+                )
+                self.bm25_reload_policy = str(
+                    getattr(retrieval_config, 'bm25_reload_policy', "mtime")
                 )
         
         logger.info(
@@ -145,11 +167,20 @@ class SparseRetriever:
         )
         
         # Step 1: Ensure index is loaded
-        if not self._ensure_index_loaded(effective_collection):
+        loaded, cache_info = self._ensure_index_loaded(effective_collection)
+        if not loaded:
             logger.warning(
                 f"BM25 index for collection '{effective_collection}' not available. "
                 "Returning empty results."
             )
+            self.last_query_diagnostics = {
+                **cache_info,
+                "bm25_requested_top_k": 0,
+                "bm25_filter_input_count": 0,
+                "bm25_filter_kept_count": 0,
+                "bm25_filter_overfetch_multiplier": self.filter_overfetch_multiplier,
+                "bm25_filter_overfetch_max": self.filter_overfetch_max,
+            }
             return []
         
         # Step 2: Query BM25 index
@@ -169,6 +200,14 @@ class SparseRetriever:
         # Early return if no matches
         if not bm25_results:
             logger.debug("BM25 query returned no results")
+            self.last_query_diagnostics = {
+                **cache_info,
+                "bm25_requested_top_k": bm25_top_k,
+                "bm25_filter_input_count": 0,
+                "bm25_filter_kept_count": 0,
+                "bm25_filter_overfetch_multiplier": self.filter_overfetch_multiplier,
+                "bm25_filter_overfetch_max": self.filter_overfetch_max,
+            }
             return []
         
         # Step 3: Fetch text and metadata from vector store
@@ -181,17 +220,52 @@ class SparseRetriever:
                 "Check vector store configuration and data availability."
             ) from e
         
+        filter_input_count = len(bm25_results)
         if filters:
             bm25_results, records = self._filter_pairs_by_metadata(
                 bm25_results=bm25_results,
                 records=records,
                 filters=filters,
             )
+            if (
+                len(bm25_results) < effective_top_k
+                and bm25_top_k < self.filter_overfetch_max
+                and self.filter_second_pass_multiplier > 1
+            ):
+                second_pass_top_k = min(
+                    max(effective_top_k, bm25_top_k * self.filter_second_pass_multiplier),
+                    self.filter_overfetch_max,
+                )
+                if second_pass_top_k > bm25_top_k:
+                    bm25_results = self.bm25_indexer.query(
+                        query_terms=keywords,
+                        top_k=second_pass_top_k,
+                        trace=trace,
+                    )
+                    records = self.vector_store.get_by_ids(
+                        [r["chunk_id"] for r in bm25_results],
+                        trace=trace,
+                    )
+                    filter_input_count = len(bm25_results)
+                    bm25_results, records = self._filter_pairs_by_metadata(
+                        bm25_results=bm25_results,
+                        records=records,
+                        filters=filters,
+                    )
+                    bm25_top_k = second_pass_top_k
             bm25_results = bm25_results[:effective_top_k]
             records = records[:effective_top_k]
 
         # Step 4: Merge BM25 scores with text/metadata
         results = self._merge_results(bm25_results, records)
+        self.last_query_diagnostics = {
+            **cache_info,
+            "bm25_requested_top_k": bm25_top_k,
+            "bm25_filter_input_count": filter_input_count,
+            "bm25_filter_kept_count": len(bm25_results),
+            "bm25_filter_overfetch_multiplier": self.filter_overfetch_multiplier,
+            "bm25_filter_overfetch_max": self.filter_overfetch_max,
+        }
         
         logger.debug(f"Retrieved {len(results)} results for keywords")
         return results
@@ -231,25 +305,51 @@ class SparseRetriever:
                 "Provide one during initialization or via setter."
             )
     
-    def _ensure_index_loaded(self, collection: str) -> bool:
+    def _ensure_index_loaded(self, collection: str) -> tuple[bool, Dict[str, Any]]:
         """Ensure the BM25 index is loaded for the given collection.
-        
-        Always reloads from disk because the index may have been updated
-        by another process (e.g., dashboard ingestion).  The load is
-        fast (a single JSON file read) compared to the overall query.
+
+        The retriever reuses a previously loaded BM25 index when the collection
+        and file signature are unchanged. This keeps the policy generic while
+        avoiding repeated reloads on hot query paths.
         
         Args:
             collection: The collection name to load.
         
         Returns:
-            True if index is loaded and ready, False otherwise.
+            Tuple of (loaded, diagnostics).
         """
         try:
+            index_path = self._get_index_path(collection)
+            signature = self._stat_signature(index_path)
+            if self._can_reuse_loaded_index(collection, index_path, signature):
+                return True, {
+                    "bm25_loaded_from_cache": True,
+                    "bm25_load_ms": 0.0,
+                }
+
+            started = time.perf_counter()
             loaded = self.bm25_indexer.load(collection=collection)
-            return loaded
+            load_ms = (time.perf_counter() - started) * 1000.0
+            if loaded:
+                self._loaded_collection = collection
+                self._loaded_index_path = index_path
+                self._loaded_index_signature = signature
+            return loaded, {
+                "bm25_loaded_from_cache": False,
+                "bm25_load_ms": round(load_ms, 3),
+            }
         except Exception as e:
             logger.warning(f"Failed to load BM25 index for collection '{collection}': {e}")
-            return False
+            return False, {
+                "bm25_loaded_from_cache": False,
+                "bm25_load_ms": 0.0,
+            }
+
+    def refresh_index_cache(self) -> None:
+        """Force the next query to reload BM25 from disk."""
+        self._loaded_collection = None
+        self._loaded_index_path = None
+        self._loaded_index_signature = None
     
     def _merge_results(
         self,
@@ -307,11 +407,8 @@ class SparseRetriever:
     ) -> int:
         if not filters:
             return effective_top_k
-        metadata = getattr(self.bm25_indexer, "_metadata", {}) or {}
-        num_docs = int(metadata.get("num_docs") or 0)
-        if num_docs > 0:
-            return max(effective_top_k, num_docs)
-        return effective_top_k
+        bounded = max(effective_top_k, effective_top_k * self.filter_overfetch_multiplier)
+        return min(bounded, self.filter_overfetch_max)
 
     def _filter_pairs_by_metadata(
         self,
@@ -356,6 +453,33 @@ class SparseRetriever:
                 if metadata_value != expected:
                     return False
         return True
+
+    def _get_index_path(self, collection: str) -> Path:
+        if hasattr(self.bm25_indexer, "get_index_path"):
+            return self.bm25_indexer.get_index_path(collection)
+        index_dir = Path(getattr(self.bm25_indexer, "index_dir", "data/db/bm25"))
+        return index_dir / f"{collection}_bm25.json"
+
+    def _can_reuse_loaded_index(
+        self,
+        collection: str,
+        index_path: Path,
+        signature: Optional[tuple[int, int]],
+    ) -> bool:
+        if self.bm25_reload_policy == "always":
+            return False
+        return (
+            self._loaded_collection == collection
+            and self._loaded_index_path == index_path
+            and self._loaded_index_signature == signature
+        )
+
+    def _stat_signature(self, index_path: Path) -> Optional[tuple[int, int]]:
+        try:
+            stat_result = index_path.stat()
+        except FileNotFoundError:
+            return None
+        return (int(stat_result.st_mtime_ns), int(stat_result.st_size))
 
 
 def create_sparse_retriever(

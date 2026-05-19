@@ -22,3 +22,6 @@ Current history uses Conventional Commit style (`feat: ...`), so prefer prefixes
 
 ## Security & Configuration Tips
 Treat `config/settings.yaml` as local configuration: do not commit real API keys or service endpoints. Use `config/test_credentials.yaml.example` as a template for test-only secrets, and keep generated data under local `data/` paths rather than hard-coded absolute locations.
+
+- 拒绝硬编码的降级实现、拒绝没有泛化性的实现、拒绝case-specific的实现。规则层只做格式、安全、结构和一致性校验。
+- 更改 retrieval/rerank/query planning/prompt 前必须先写泛化性说明。

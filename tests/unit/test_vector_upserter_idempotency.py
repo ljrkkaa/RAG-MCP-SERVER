@@ -257,6 +257,20 @@ def test_upsert_preserves_metadata(upserter_with_mock_store, sample_chunk, sampl
     assert metadata["source_ref"] == "doc_abc123"
     assert metadata["custom_field"] == "custom_value"
     assert metadata["tags"] == ["tag1", "tag2"]
+
+
+def test_upsert_preserves_index_text_metadata(upserter_with_mock_store, sample_chunk, sample_vector):
+    """Test that index-only text is stored separately from retrieval text."""
+    upserter, mock_store = upserter_with_mock_store
+    sample_chunk.metadata["index_text"] = "company: 传音控股\nbody: This is a test chunk for vector storage."
+    sample_chunk.metadata["index_text_version"] = "contextual_v1"
+
+    upserter.upsert([sample_chunk], [sample_vector])
+
+    metadata = mock_store.upsert.call_args[0][0][0]["metadata"]
+    assert metadata["text"] == sample_chunk.text
+    assert metadata["index_text"].startswith("company: 传音控股")
+    assert metadata["index_text_version"] == "contextual_v1"
     
     # Verify text stored
     assert metadata["text"] == sample_chunk.text
