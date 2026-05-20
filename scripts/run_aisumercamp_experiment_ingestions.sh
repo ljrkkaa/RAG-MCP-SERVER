@@ -11,7 +11,7 @@ VERBOSE_FLAG="${VERBOSE_FLAG:---verbose}"
 
 EXPERIMENT_NAMES=(
   "aisumercamp_e5large_hybrid_main"
-  "aisumercamp_e5large_semantic_1400"
+  "aisumercamp_e5large_semantic_1000_b32"
   "aisumercamp_qwen3e06b_recursive_512"
   "aisumercamp_e5large_hier_meta_union"
   "aisumercamp_e5large_contextual_main"
@@ -32,7 +32,7 @@ Environment overrides:
 
 Available experiments:
   aisumercamp_e5large_hybrid_main
-  aisumercamp_e5large_semantic_1400
+  aisumercamp_e5large_semantic_1000_b32
   aisumercamp_qwen3e06b_recursive_512
   aisumercamp_e5large_hier_meta_union
   aisumercamp_e5large_contextual_main
@@ -108,33 +108,31 @@ for experiment in "${SELECTED_EXPERIMENTS[@]}"; do
   echo "[INFO] Config: $config_path"
   echo "============================================================"
 
-  for cache_file in "${CACHE_FILES[@]}"; do
-    echo "[INFO] Ingesting: $cache_file"
-    cmd=(
-      env
-      -u HTTP_PROXY
-      -u HTTPS_PROXY
-      -u ALL_PROXY
-      -u http_proxy
-      -u https_proxy
-      -u all_proxy
-      "NO_PROXY=${NO_PROXY:-localhost,127.0.0.1}"
-      "no_proxy=${no_proxy:-localhost,127.0.0.1}"
-      "$PYTHON_BIN"
-      scripts/ingest.py
-      --path "$cache_file"
-      --collection "$collection"
-      --config "$config_path"
-    )
+  echo "[INFO] Ingesting cache directory: $DATA_ROOT"
+  cmd=(
+    env
+    -u HTTP_PROXY
+    -u HTTPS_PROXY
+    -u ALL_PROXY
+    -u http_proxy
+    -u https_proxy
+    -u all_proxy
+    "NO_PROXY=${NO_PROXY:-localhost,127.0.0.1}"
+    "no_proxy=${no_proxy:-localhost,127.0.0.1}"
+    "$PYTHON_BIN"
+    scripts/ingest.py
+    --path "$DATA_ROOT"
+    --collection "$collection"
+    --config "$config_path"
+  )
 
-    if [[ -n "$FORCE_FLAG" ]]; then
-      cmd+=("$FORCE_FLAG")
-    fi
+  if [[ -n "$FORCE_FLAG" ]]; then
+    cmd+=("$FORCE_FLAG")
+  fi
 
-    if [[ -n "$VERBOSE_FLAG" ]]; then
-      cmd+=("$VERBOSE_FLAG")
-    fi
+  if [[ -n "$VERBOSE_FLAG" ]]; then
+    cmd+=("$VERBOSE_FLAG")
+  fi
 
-    "${cmd[@]}"
-  done
+  "${cmd[@]}"
 done

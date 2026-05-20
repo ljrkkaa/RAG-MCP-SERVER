@@ -1,0 +1,32 @@
+{
+  "minilm": {
+    "model_id": "minilm",
+    "model_name": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "provider": "cross_encoder",
+    "status": "available",
+    "load_latency_ms": 2315.714,
+    "predict_latency_ms": 252.43,
+    "device": "cuda:0",
+    "error_message": ""
+  },
+  "bge_m3": {
+    "model_id": "bge_m3",
+    "model_name": "BAAI/bge-reranker-v2-m3",
+    "provider": "cross_encoder",
+    "status": "available",
+    "load_latency_ms": 3805.877,
+    "predict_latency_ms": 26.792,
+    "device": "cuda:0",
+    "error_message": ""
+  },
+  "qwen3_0_6b": {
+    "model_id": "qwen3_0_6b",
+    "model_name": "Qwen/Qwen3-Reranker-0.6B",
+    "provider": "cross_encoder",
+    "status": "available",
+    "load_latency_ms": 2047.635,
+    "predict_latency_ms": 142.079,
+    "device": "cuda:0",
+    "error_message": ""
+  }
+}

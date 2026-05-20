@@ -1,0 +1,6 @@
+mode: all
+doc_top_k: 20
+dense_top_k: 50
+sparse_top_k: 50
+fusion_top_k: 30
+final_top_k: 10

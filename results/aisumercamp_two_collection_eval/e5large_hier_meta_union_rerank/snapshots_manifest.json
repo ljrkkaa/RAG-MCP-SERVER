@@ -1,0 +1,11 @@
+{
+  "created_at": "2026-05-20T19:07:55",
+  "snapshot_root": "/tmp/aisumercamp_two_collection_eval_rerank_snapshot_hier.20260520_190755",
+  "e5large": {
+    "source_chroma_persist_directory": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/chroma/aisumercamp_e5large_hier_meta_union",
+    "source_bm25_path": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/bm25/aisumercamp_e5large_hier_meta_union/aisumercamp_e5large_hier_meta_union_bm25.json",
+    "mineru_cache": "/data/ljr/my_project/MODULAR-RAG-MCP-SERVER/data/mineru/aisumercamp_qwen3e06b_mineru",
+    "chroma_persist_directory": "/tmp/aisumercamp_two_collection_eval_rerank_snapshot_hier.20260520_190755/chroma/aisumercamp_e5large_hier_meta_union",
+    "bm25_path": "/tmp/aisumercamp_two_collection_eval_rerank_snapshot_hier.20260520_190755/bm25/aisumercamp_e5large_hier_meta_union/aisumercamp_e5large_hier_meta_union_bm25.json"
+  }
+}

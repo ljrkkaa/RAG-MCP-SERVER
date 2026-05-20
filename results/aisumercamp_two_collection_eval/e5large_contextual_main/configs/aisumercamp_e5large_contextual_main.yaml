@@ -26,8 +26,8 @@ vision_llm:
 
 vector_store:
   provider: "chroma"
-  persist_directory: "./data/db/chroma/aisumercamp_e5large_semantic_1400"
-  collection_name: "aisumercamp_e5large_semantic_1400"
+  persist_directory: "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/chroma/aisumercamp_e5large_contextual_main"
+  collection_name: "aisumercamp_e5large_contextual_main"
 
 retrieval:
   dense_top_k: 50
@@ -61,10 +61,10 @@ observability:
 
 ingestion:
   loader: "mineru_cached"
-  chunk_size: 1400
-  chunk_overlap: 220
-  splitter: "semantic"
-  batch_size: 64
+  chunk_size: 512
+  chunk_overlap: 80
+  splitter: "recursive"
+  batch_size: 1
   mineru:
     output_dir: "./data/mineru/aisumercamp_qwen3e06b_mineru"
     backend: "hybrid-auto-engine"

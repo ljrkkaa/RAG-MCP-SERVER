@@ -1,0 +1,85 @@
+llm:
+  provider: "openai"
+  model: "gpt-4o"
+  deployment_name: "gpt-4o"
+  azure_endpoint: "https://YOUR_ENDPOINT.openai.azure.com/"
+  api_version: "2024-02-15-preview"
+  api_key: "YOUR_API_KEY_HERE"
+  temperature: 0.0
+  max_tokens: 4096
+
+embedding:
+  provider: "ollama"
+  model: "jeffh/intfloat-multilingual-e5-large-instruct:f16"
+  dimensions: 1024
+  base_url: "http://localhost:11434"
+
+vision_llm:
+  enabled: false
+  provider: "openai"
+  model: "gpt-4o"
+  azure_endpoint: "https://YOUR_ENDPOINT.openai.azure.com/"
+  deployment_name: "gpt-4o"
+  api_version: "2024-02-15-preview"
+  api_key: "YOUR_API_KEY_HERE"
+  max_image_size: 2048
+
+vector_store:
+  provider: "chroma"
+  persist_directory: "./data/db/chroma/aisumercamp_e5large_semantic_1000_b32"
+  collection_name: "aisumercamp_e5large_semantic_1000_b32"
+
+retrieval:
+  dense_top_k: 50
+  sparse_top_k: 50
+  fusion_top_k: 30
+  rrf_k: 60
+  filter_overfetch_multiplier: 4
+  filter_overfetch_max: 300
+  filter_second_pass_multiplier: 2
+  bm25_reload_policy: "mtime"
+
+rerank:
+  enabled: false
+  provider: "none"
+  model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  top_k: 5
+
+evaluation:
+  enabled: false
+  provider: "custom"
+  metrics:
+    - "hit_rate"
+    - "mrr"
+    - "faithfulness"
+
+observability:
+  log_level: "INFO"
+  trace_enabled: true
+  trace_file: "./logs/traces.jsonl"
+  structured_logging: true
+
+ingestion:
+  loader: "mineru_cached"
+  chunk_size: 1000
+  chunk_overlap: 160
+  splitter: "semantic"
+  batch_size: 32
+  mineru:
+    output_dir: "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    backend: "hybrid-auto-engine"
+    model: "MinerU2.5-Pro-2604-1.2B"
+    method: "auto"
+    lang: "ch"
+    formula: true
+    table: true
+    image_analysis: true
+  semantic_chunking:
+    buffer_size: 2
+    breakpoint_threshold_type: "percentile"
+    breakpoint_threshold_amount: 90
+    min_chunk_sentences: 2
+  chunk_refiner:
+    use_llm: false
+  metadata_enricher:
+    use_llm: false

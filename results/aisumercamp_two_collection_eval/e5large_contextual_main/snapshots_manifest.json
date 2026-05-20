@@ -1,0 +1,10 @@
+{
+  "created_for_eval_at": "2026-05-20T19:03:21+08:00",
+  "snapshot_root": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321",
+  "source_chroma_persist_directory": "data/db/chroma/aisumercamp_e5large_contextual_main",
+  "snapshot_chroma_persist_directory": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/chroma/aisumercamp_e5large_contextual_main",
+  "source_bm25_path": "data/db/bm25/aisumercamp_e5large_contextual_main/aisumercamp_e5large_contextual_main_bm25.json",
+  "snapshot_bm25_path": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/bm25/aisumercamp_e5large_contextual_main/aisumercamp_e5large_contextual_main_bm25.json",
+  "config_path": "/tmp/aisumercamp_two_collection_eval_snapshot.20260520_190321/configs/aisumercamp_e5large_contextual_main.yaml",
+  "readonly_note": "Evaluation commands read from /tmp snapshot; original Chroma/BM25 indexes were not used as Chroma client persist directories."
+}

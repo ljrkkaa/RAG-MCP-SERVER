@@ -163,35 +163,53 @@ class OllamaEmbedding(BaseEmbedding):
 
     def _embed_with_batch_api(self, client: Any, texts: List[str]) -> List[List[float]]:
         """Embed texts with Ollama's batch endpoint."""
-        url = f"{self.base_url}{self.BATCH_ENDPOINT}"
         embeddings: List[List[float]] = []
 
         for batch_start in range(0, len(texts), self.batch_size):
             batch = texts[batch_start:batch_start + self.batch_size]
-            response = client.post(
-                url,
-                json={
-                    "model": self.model,
-                    "input": batch,
-                },
-            )
-            response.raise_for_status()
-
-            result = response.json()
-            batch_embeddings = result.get("embeddings")
-            if not isinstance(batch_embeddings, list):
-                raise OllamaEmbeddingError(
-                    f"Unexpected response format from Ollama API. "
-                    f"Expected 'embeddings' field but got: {list(result.keys())}"
-                )
-            if len(batch_embeddings) != len(batch):
-                raise OllamaEmbeddingError(
-                    "Ollama batch embedding count mismatch: "
-                    f"expected {len(batch)}, got {len(batch_embeddings)}"
-                )
-            embeddings.extend(batch_embeddings)
+            embeddings.extend(self._embed_batch_with_batch_api(client, batch))
 
         return embeddings
+
+    def _embed_batch_with_batch_api(self, client: Any, batch: List[str]) -> List[List[float]]:
+        """Embed one batch, splitting it if Ollama rejects the aggregate request."""
+        url = f"{self.base_url}{self.BATCH_ENDPOINT}"
+        response = client.post(
+            url,
+            json={
+                "model": self.model,
+                "input": batch,
+            },
+        )
+
+        try:
+            response.raise_for_status()
+        except Exception as e:
+            if self._should_fallback_to_legacy(e):
+                raise
+            if len(batch) > 1 and self._should_split_batch_error(e):
+                midpoint = len(batch) // 2
+                return (
+                    self._embed_batch_with_batch_api(client, batch[:midpoint])
+                    + self._embed_batch_with_batch_api(client, batch[midpoint:])
+                )
+            if len(batch) == 1 and self._should_split_text_error(e, batch[0]):
+                return [self._embed_long_text_with_batch_api(client, batch[0])]
+            raise
+
+        result = response.json()
+        batch_embeddings = result.get("embeddings")
+        if not isinstance(batch_embeddings, list):
+            raise OllamaEmbeddingError(
+                f"Unexpected response format from Ollama API. "
+                f"Expected 'embeddings' field but got: {list(result.keys())}"
+            )
+        if len(batch_embeddings) != len(batch):
+            raise OllamaEmbeddingError(
+                "Ollama batch embedding count mismatch: "
+                f"expected {len(batch)}, got {len(batch_embeddings)}"
+            )
+        return batch_embeddings
 
     def _embed_with_legacy_api(self, client: Any, texts: List[str]) -> List[List[float]]:
         """Fallback for older Ollama versions that only expose /api/embeddings."""
@@ -222,6 +240,44 @@ class OllamaEmbedding(BaseEmbedding):
         """Detect older Ollama servers that do not support /api/embed yet."""
         status_code = getattr(error.response, "status_code", None)
         return status_code in {404, 405, 501}
+
+    def _should_split_batch_error(self, error: Any) -> bool:
+        """Detect request-level failures that may be resolved by smaller batches."""
+        status_code = getattr(error.response, "status_code", None)
+        return status_code in {400, 413, 429}
+
+    def _should_split_text_error(self, error: Any, text: str) -> bool:
+        """Detect a single text that exceeds the model context window."""
+        status_code = getattr(error.response, "status_code", None)
+        response_text = getattr(error.response, "text", "").lower()
+        return (
+            status_code == 400
+            and len(text) > 1
+            and "context length" in response_text
+        )
+
+    def _embed_long_text_with_batch_api(self, client: Any, text: str) -> List[float]:
+        """Embed an overlong text by averaging embeddings of recursive halves."""
+        midpoint = len(text) // 2
+        left = text[:midpoint].strip()
+        right = text[midpoint:].strip()
+        segments = [segment for segment in (left, right) if segment]
+        segment_vectors: List[List[float]] = []
+
+        for segment in segments:
+            segment_vectors.extend(self._embed_batch_with_batch_api(client, [segment]))
+
+        if not segment_vectors:
+            raise OllamaEmbeddingError("Cannot embed empty text segments after splitting")
+
+        dimension = len(segment_vectors[0])
+        if any(len(vector) != dimension for vector in segment_vectors):
+            raise OllamaEmbeddingError("Cannot average embeddings with inconsistent dimensions")
+
+        return [
+            sum(vector[index] for vector in segment_vectors) / len(segment_vectors)
+            for index in range(dimension)
+        ]
     
     def get_dimension(self) -> int:
         """Get the dimensionality of embeddings produced by this provider.

@@ -1,0 +1,2 @@
+experiment,collection,loader,embedding_model,retrieval_mode,status,sample_count,filename_recall@1,filename_recall@3,filename_recall@5,filename_recall@10,mrr@10,ndcg@10,context_precision@10,context_recall@10
+E5L-H0,aisumercamp_e5large_contextual_main,mineru_cached,jeffh/intfloat-multilingual-e5-large-instruct:f16,hybrid,completed,118,0.415254,0.567797,0.627119,0.762712,0.51932,0.577094,0.305085,0.762712

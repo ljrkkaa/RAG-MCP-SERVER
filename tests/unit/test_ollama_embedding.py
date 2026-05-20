@@ -188,6 +188,76 @@ class TestOllamaEmbedding:
         assert client.post.call_args_list[2][0][0] == f"{embedding.base_url}/api/embeddings"
         assert client.post.call_args_list[1][1]["json"]["prompt"] == "hello world"
         assert client.post.call_args_list[2][1]["json"]["prompt"] == "test"
+
+    @patch('httpx.Client')
+    def test_embed_splits_batch_when_ollama_rejects_large_batch(
+        self,
+        mock_client_class: Mock,
+        mock_settings_ollama: Any,
+    ) -> None:
+        """A rejected multi-item batch should be retried in smaller batches."""
+        httpx = __import__('httpx')
+        client = mock_client_class.return_value.__enter__.return_value
+
+        rejected_batch = Mock()
+        rejected_batch.status_code = 400
+        rejected_batch.text = "batch input too large"
+        rejected_batch.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "Bad Request", request=Mock(), response=rejected_batch
+        )
+
+        first_half = Mock()
+        first_half.json.return_value = {"embeddings": [[0.1], [0.2]]}
+        first_half.raise_for_status.return_value = None
+
+        second_half = Mock()
+        second_half.json.return_value = {"embeddings": [[0.3], [0.4]]}
+        second_half.raise_for_status.return_value = None
+
+        client.post.side_effect = [rejected_batch, first_half, second_half]
+
+        embedding = OllamaEmbedding(mock_settings_ollama)
+        result = embedding.embed(["a", "b", "c", "d"])
+
+        assert result == [[0.1], [0.2], [0.3], [0.4]]
+        assert client.post.call_count == 3
+        assert client.post.call_args_list[1][1]["json"]["input"] == ["a", "b"]
+        assert client.post.call_args_list[2][1]["json"]["input"] == ["c", "d"]
+
+    @patch('httpx.Client')
+    def test_embed_averages_split_segments_when_single_text_exceeds_context(
+        self,
+        mock_client_class: Mock,
+        mock_settings_ollama: Any,
+    ) -> None:
+        """A single overlong text should still return one averaged vector."""
+        httpx = __import__('httpx')
+        client = mock_client_class.return_value.__enter__.return_value
+
+        rejected_text = Mock()
+        rejected_text.status_code = 400
+        rejected_text.text = '{"error":"the input length exceeds the context length"}'
+        rejected_text.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "Bad Request", request=Mock(), response=rejected_text
+        )
+
+        first_segment = Mock()
+        first_segment.json.return_value = {"embeddings": [[0.2, 0.4]]}
+        first_segment.raise_for_status.return_value = None
+
+        second_segment = Mock()
+        second_segment.json.return_value = {"embeddings": [[0.6, 0.8]]}
+        second_segment.raise_for_status.return_value = None
+
+        client.post.side_effect = [rejected_text, first_segment, second_segment]
+
+        embedding = OllamaEmbedding(mock_settings_ollama)
+        result = embedding.embed(["abcdefghij"])
+
+        assert result == [[0.4, 0.6000000000000001]]
+        assert client.post.call_count == 3
+        assert client.post.call_args_list[1][1]["json"]["input"] == ["abcde"]
+        assert client.post.call_args_list[2][1]["json"]["input"] == ["fghij"]
     
     def test_embed_empty_list(self, mock_settings_ollama: Any) -> None:
         """Test that embedding empty list raises ValueError."""

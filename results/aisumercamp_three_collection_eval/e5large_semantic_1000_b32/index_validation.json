@@ -1,0 +1,32 @@
+{
+  "status": "valid",
+  "dense_available": true,
+  "hybrid_available": true,
+  "checks": [
+    {
+      "name": "chroma_count_gt_zero",
+      "passed": true
+    },
+    {
+      "name": "embedding_dimension",
+      "passed": true
+    },
+    {
+      "name": "bm25_num_docs_gt_zero",
+      "passed": true
+    },
+    {
+      "name": "train_pdf_coverage",
+      "passed": true
+    },
+    {
+      "name": "bm25_chroma_join",
+      "passed": true
+    }
+  ],
+  "chroma_count": 5810,
+  "embedding_dimension": 1024,
+  "indexed_pdf_count": 132,
+  "bm25_num_docs": 5845,
+  "missing_train_filenames": []
+}

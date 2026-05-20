@@ -1,0 +1,3 @@
+experiment,retrieval_mode,status,vector_count,bm25_num_docs,indexed_pdf_count,filename_recall@1,filename_recall@3,filename_recall@5,filename_recall@10,mrr@10,ndcg@10,context_precision@10,context_recall@10
+A06B-Q0,dense,completed,6265,6264,132,0.372881,0.457627,0.483051,0.576271,0.429681,0.463727,0.231356,0.576271
+A06B-Q1,hybrid,completed,6265,6264,132,0.40678,0.559322,0.635593,0.762712,0.511199,0.5709,0.307627,0.762712

@@ -162,13 +162,16 @@ class BatchProcessor:
                 successful_chunks += len(batch)
                 
             except Exception as e:
-                # Record failure but continue with remaining batches
                 failed_chunks += len(batch)
                 if trace:
                     trace.record_stage(
                         f"batch_{batch_idx}_error",
                         {"error": str(e), "batch_size": len(batch)}
                     )
+                raise RuntimeError(
+                    f"Failed to process batch {batch_idx} "
+                    f"({len(batch)} chunks): {str(e)}"
+                ) from e
             
             batch_duration = time.time() - batch_start
             
