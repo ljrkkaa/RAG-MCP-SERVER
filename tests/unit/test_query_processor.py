@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import pytest
+from unittest.mock import Mock
 from src.core.query_engine.query_processor import (
     QueryProcessor,
     QueryProcessorConfig,
@@ -431,3 +432,71 @@ class TestKeywordsNonEmpty:
         # With filters
         result2 = processor.process("collection:docs query")
         assert isinstance(result2.filters, dict)
+
+
+class TestControlledRewrite:
+    """Test controlled query rewrite behavior."""
+
+    def test_pre_retrieval_rewrite_populates_dense_sparse_and_filters(self):
+        """Should apply structured rewrite only when generic trigger conditions are met."""
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"rewrite_needed\": true, "
+            "\"dense_query\": \"广联达 2024年 盈利预测 增长潜力\", "
+            "\"sparse_query\": \"广联达 2024 盈利预测 增长\", "
+            "\"metadata_filters\": {"
+            "\"company_name\": \"广联达\", "
+            "\"report_type\": \"公司深度\", "
+            "\"intent\": \"forecast\""
+            "}, "
+            "\"sub_queries\": [\"广联达 盈利预测\", \"广联达 增长潜力\"], "
+            "\"reason\": \"short ambiguous finance query\""
+            "}"
+        )
+        config = QueryProcessorConfig(
+            rewrite_enabled=True,
+        )
+        processor = QueryProcessor(config=config, llm=mock_llm)
+
+        result = processor.process("广联达增长潜力如何")
+
+        assert result.rewrite_applied is True
+        assert result.dense_query == "广联达 2024年 盈利预测 增长潜力"
+        assert result.sparse_query == "广联达 2024 盈利预测 增长"
+        assert result.rewrite_metadata_filters["company_name"] == "广联达"
+        assert result.query_intent == "forecast"
+        assert result.sub_queries == ["广联达 盈利预测", "广联达 增长潜力"]
+        assert "广联达" in result.keywords
+        assert "增长" in result.keywords
+
+    def test_post_retrieval_trigger_can_enable_rewrite(self):
+        """Should allow retrieval diagnostics to trigger rewrite on ambiguous first-pass results."""
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"rewrite_needed\": true, "
+            "\"dense_query\": \"千味央厨 2024 估值 对比\", "
+            "\"sparse_query\": \"千味央厨 估值 对比\", "
+            "\"metadata_filters\": {\"company_name\": \"千味央厨\", \"intent\": \"comparison\"}, "
+            "\"sub_queries\": [], "
+            "\"reason\": \"mixed top docs\""
+            "}"
+        )
+        processor = QueryProcessor(
+            config=QueryProcessorConfig(rewrite_enabled=True),
+            llm=mock_llm,
+        )
+
+        result = processor.process(
+            "估值怎么看",
+            retrieval_diagnostics={
+                "top_score_gap": 0.01,
+                "dense_sparse_doc_overlap": 0.0,
+                "metadata_mix_ratio": 0.9,
+            },
+        )
+
+        assert result.rewrite_applied is True
+        assert result.rewrite_metadata_filters["company_name"] == "千味央厨"
+        assert result.query_intent == "comparison"

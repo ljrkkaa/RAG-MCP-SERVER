@@ -52,6 +52,10 @@ def _make_fake_pipeline() -> object:
     fp.metadata_enricher.transform.return_value = chunks
     fp.image_captioner = MagicMock()
     fp.image_captioner.transform.return_value = chunks
+    fp.contextual_index_text_builder = MagicMock()
+    fp.contextual_index_text_builder.transform.return_value = chunks
+    fp.document_vector_upserter = None
+    fp._drop_empty_chunks = IngestionPipeline._drop_empty_chunks
 
     # Stage 5: encoding
     batch_result = MagicMock()
@@ -135,3 +139,15 @@ class TestPipelineProgressCallback:
         stage_names = [c[0] for c in calls]
         expected_order = ["integrity", "load", "split", "transform", "embed", "upsert"]
         assert stage_names == expected_order
+
+
+def test_drop_empty_chunks_filters_whitespace_only_entries() -> None:
+    chunks = [
+        Chunk(id="c1", text="real text", metadata={"source_path": "test.pdf"}),
+        Chunk(id="c2", text="   \n\t  ", metadata={"source_path": "test.pdf"}),
+    ]
+
+    filtered, dropped = IngestionPipeline._drop_empty_chunks(chunks)
+
+    assert [chunk.id for chunk in filtered] == ["c1"]
+    assert dropped == ["c2"]

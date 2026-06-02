@@ -246,16 +246,26 @@ class HybridSearch:
             trace.record_stage("query_processing", {
                 "method": "query_processor",
                 "original_query": query,
+                "dense_query": processed_query.dense_query,
+                "sparse_query": processed_query.sparse_query,
                 "keywords": processed_query.keywords,
+                "rewrite_applied": processed_query.rewrite_applied,
+                "rewrite_reason": processed_query.rewrite_reason,
+                "rewrite_metadata_filters": processed_query.rewrite_metadata_filters,
+                "query_intent": processed_query.query_intent,
             }, elapsed_ms=_elapsed)
         
         # Merge explicit filters with query-extracted filters
+        baseline_filters = self._merge_filters(processed_query.original_filters, filters)
         merged_filters = self._merge_filters(processed_query.filters, filters)
+        if processed_query.rewrite_metadata_filters:
+            merged_filters.update(processed_query.rewrite_metadata_filters)
         
         # Step 2: Run retrievals
         dense_results, sparse_results, dense_error, sparse_error = self._run_retrievals(
-            processed_query=processed_query,
-            filters=merged_filters,
+            query_text=processed_query.original_query,
+            keywords=processed_query.original_keywords or processed_query.keywords,
+            filters=baseline_filters,
             trace=trace,
         )
         
@@ -281,17 +291,38 @@ class HybridSearch:
             # Both succeeded but returned empty
             fused_results = []
         else:
+            ranking_lists = []
+            if dense_results:
+                ranking_lists.append(dense_results)
+            if sparse_results:
+                ranking_lists.append(sparse_results)
+
+            if processed_query.rewrite_applied:
+                rewrite_keywords = processed_query.rewrite_keywords or [
+                    token for token in str(processed_query.sparse_query).split() if token
+                ] or processed_query.keywords
+                rewrite_dense_results, rewrite_sparse_results, _, _ = self._run_retrievals(
+                    query_text=processed_query.dense_query or processed_query.original_query,
+                    keywords=rewrite_keywords,
+                    filters=merged_filters,
+                    trace=trace,
+                )
+                if rewrite_dense_results:
+                    ranking_lists.append(rewrite_dense_results)
+                if rewrite_sparse_results:
+                    ranking_lists.append(rewrite_sparse_results)
+
             # Step 4: Fuse results
-            fused_results = self._fuse_results(
-                dense_results=dense_results or [],
-                sparse_results=sparse_results or [],
+            fused_results = self._fuse_ranking_lists(
+                ranking_lists=ranking_lists,
                 top_k=effective_top_k,
                 trace=trace,
             )
         
         # Step 5: Apply post-fusion metadata filters (if any)
-        if merged_filters and self.config.metadata_filter_post:
-            fused_results = self._apply_metadata_filters(fused_results, merged_filters)
+        post_filters = baseline_filters if processed_query.rewrite_applied else merged_filters
+        if post_filters and self.config.metadata_filter_post:
+            fused_results = self._apply_metadata_filters(fused_results, post_filters)
         
         # Step 6: Limit to top_k
         final_results = fused_results[:effective_top_k]
@@ -355,7 +386,8 @@ class HybridSearch:
     
     def _run_retrievals(
         self,
-        processed_query: ProcessedQuery,
+        query_text: str,
+        keywords: List[str],
         filters: Optional[Dict[str, Any]],
         trace: Optional[Any],
     ) -> Tuple[
@@ -369,7 +401,8 @@ class HybridSearch:
         Runs in parallel if configured, otherwise sequentially.
         
         Args:
-            processed_query: The processed query with keywords.
+            query_text: Dense retrieval query text.
+            keywords: Sparse retrieval keywords.
             filters: Merged filters to apply.
             trace: Optional TraceContext.
             
@@ -389,7 +422,7 @@ class HybridSearch:
         run_sparse = (
             self.config.enable_sparse 
             and self.sparse_retriever is not None
-            and processed_query.keywords  # Need keywords for sparse
+            and keywords  # Need keywords for sparse
         )
         
         if not run_dense and not run_sparse:
@@ -402,25 +435,28 @@ class HybridSearch:
         if self.config.parallel_retrieval and run_dense and run_sparse:
             # Run in parallel
             dense_results, sparse_results, dense_error, sparse_error = (
-                self._run_parallel_retrievals(processed_query, filters, trace)
+                self._run_parallel_retrievals(query_text, keywords, filters, trace)
             )
         else:
             # Run sequentially
             if run_dense:
                 dense_results, dense_error = self._run_dense_retrieval(
-                    processed_query.original_query, filters, trace
+                    query_text,
+                    filters,
+                    trace,
                 )
             
             if run_sparse:
                 sparse_results, sparse_error = self._run_sparse_retrieval(
-                    processed_query.keywords, filters, trace
+                    keywords, filters, trace
                 )
         
         return dense_results, sparse_results, dense_error, sparse_error
     
     def _run_parallel_retrievals(
         self,
-        processed_query: ProcessedQuery,
+        query_text: str,
+        keywords: List[str],
         filters: Optional[Dict[str, Any]],
         trace: Optional[Any],
     ) -> Tuple[
@@ -432,7 +468,8 @@ class HybridSearch:
         """Run Dense and Sparse retrievals in parallel using ThreadPoolExecutor.
         
         Args:
-            processed_query: The processed query.
+            query_text: Dense retrieval query text.
+            keywords: Sparse retrieval keywords.
             filters: Filters to apply.
             trace: Optional TraceContext.
             
@@ -450,7 +487,7 @@ class HybridSearch:
             # Submit dense retrieval
             futures['dense'] = executor.submit(
                 self._run_dense_retrieval,
-                processed_query.original_query,
+                query_text,
                 filters,
                 trace,
             )
@@ -458,7 +495,7 @@ class HybridSearch:
             # Submit sparse retrieval
             futures['sparse'] = executor.submit(
                 self._run_sparse_retrieval,
-                processed_query.keywords,
+                keywords,
                 filters,
                 trace,
             )
@@ -609,20 +646,29 @@ class HybridSearch:
             logger.warning("No fusion configured, using simple interleave")
             return self._interleave_results(dense_results, sparse_results, top_k)
         
-        # Build ranking lists for RRF
         ranking_lists = []
         if dense_results:
             ranking_lists.append(dense_results)
         if sparse_results:
             ranking_lists.append(sparse_results)
-        
+        return self._fuse_ranking_lists(ranking_lists, top_k, trace)
+
+    def _fuse_ranking_lists(
+        self,
+        ranking_lists: List[List[RetrievalResult]],
+        top_k: int,
+        trace: Optional[Any],
+    ) -> List[RetrievalResult]:
         if not ranking_lists:
             return []
-        
+        if self.fusion is None:
+            logger.warning("No fusion configured, using simple interleave")
+            if len(ranking_lists) == 1:
+                return ranking_lists[0][:top_k]
+            return self._interleave_results(ranking_lists[0], ranking_lists[1], top_k)
         if len(ranking_lists) == 1:
-            # Only one source, no fusion needed
             return ranking_lists[0][:top_k]
-        
+
         _t0 = time.monotonic()
         fused = self.fusion.fuse(
             ranking_lists=ranking_lists,
@@ -809,6 +855,38 @@ def create_hybrid_search(
             if retrieval_config is not None:
                 rrf_k = getattr(retrieval_config, 'rrf_k', 60)
         fusion = RRFFusion(k=rrf_k)
+
+    if settings is not None:
+        from src.core.query_engine.query_processor import QueryProcessor, QueryProcessorConfig
+        from src.libs.llm.llm_factory import LLMFactory
+
+        rewrite_settings = getattr(settings, "query_rewrite", None)
+        should_enable_rewrite = bool(rewrite_settings and rewrite_settings.enabled)
+        existing_rewrite_enabled = bool(
+            query_processor is not None
+            and getattr(getattr(query_processor, "config", None), "rewrite_enabled", False)
+        )
+        if query_processor is None or (should_enable_rewrite and not existing_rewrite_enabled):
+            llm = None
+            if should_enable_rewrite:
+                try:
+                    llm = LLMFactory.create(settings)
+                except Exception:
+                    llm = None
+            query_processor = QueryProcessor(
+                config=QueryProcessorConfig(
+                    rewrite_enabled=should_enable_rewrite,
+                    max_sub_queries=(
+                        rewrite_settings.max_sub_queries
+                        if should_enable_rewrite else 2
+                    ),
+                    prompt_path=(
+                        rewrite_settings.prompt_path
+                        if should_enable_rewrite else ""
+                    ),
+                ),
+                llm=llm,
+            )
     
     return HybridSearch(
         settings=settings,

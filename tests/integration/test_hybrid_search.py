@@ -25,7 +25,7 @@ from src.core.query_engine.hybrid_search import (
     HybridSearchResult,
     create_hybrid_search,
 )
-from src.core.query_engine.query_processor import QueryProcessor
+from src.core.query_engine.query_processor import QueryProcessor, QueryProcessorConfig
 from src.core.query_engine.fusion import RRFFusion
 
 
@@ -277,6 +277,143 @@ class TestHybridSearchBasic:
         assert result.sparse_error is None
         assert result.used_fallback is False
         assert result.processed_query is not None
+
+    def test_search_uses_rewritten_queries_and_metadata_filters(
+        self,
+        rrf_fusion: RRFFusion,
+        sample_dense_results: List[RetrievalResult],
+        sample_sparse_results: List[RetrievalResult],
+    ):
+        """Hybrid search should pass rewritten dense/sparse queries and filters downstream."""
+        dense = MockDenseRetriever(results=sample_dense_results)
+        sparse = MockSparseRetriever(results=sample_sparse_results)
+        mock_llm = MagicMock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"rewrite_needed\": true, "
+            "\"dense_query\": \"广联达 2024 盈利预测\", "
+            "\"sparse_query\": \"广联达 盈利预测\", "
+            "\"metadata_filters\": {\"company_name\": \"广联达\", \"intent\": \"forecast\"}, "
+            "\"sub_queries\": [], "
+            "\"reason\": \"finance constraint completion\""
+            "}"
+        )
+        processor = QueryProcessor(
+            config=QueryProcessorConfig(
+                rewrite_enabled=True,
+            ),
+            llm=mock_llm,
+        )
+
+        hybrid = HybridSearch(
+            query_processor=processor,
+            dense_retriever=dense,
+            sparse_retriever=sparse,
+            fusion=rrf_fusion,
+        )
+
+        hybrid.search("广联达增长潜力如何", top_k=5)
+
+        assert dense.last_query == "广联达 2024 盈利预测"
+        assert sparse.last_keywords == ["广联达", "盈利预测"]
+        assert dense.last_filters["company_name"] == "广联达"
+
+    def test_search_fuses_baseline_and_rewrite_paths(self, rrf_fusion: RRFFusion):
+        """Hybrid search should preserve baseline retrieval while adding rewrite candidates."""
+
+        class RewriteAwareProcessor:
+            def process(self, query, retrieval_diagnostics=None):
+                return ProcessedQuery(
+                    original_query=query,
+                    original_keywords=["增长潜力"],
+                    original_filters={},
+                    keywords=["增长潜力"],
+                    filters={"company_name": "广联达", "intent": "forecast"},
+                    dense_query="广联达 2024 盈利预测",
+                    sparse_query="广联达 盈利预测",
+                    rewrite_keywords=["广联达", "盈利预测"],
+                    rewrite_applied=True,
+                    rewrite_reason="ambiguous finance query",
+                    rewrite_metadata_filters={"company_name": "广联达", "intent": "forecast"},
+                    sub_queries=[],
+                    query_intent="forecast",
+                    retrieval_diagnostics=retrieval_diagnostics or {},
+                )
+
+        class TrackingDenseRetriever:
+            def __init__(self):
+                self.queries = []
+
+            def retrieve(self, query, top_k=10, filters=None, trace=None):
+                self.queries.append((query, filters))
+                if query == "怎么看增长潜力":
+                    return [
+                        RetrievalResult(
+                            chunk_id="baseline_dense",
+                            score=0.81,
+                            text="基线 dense 结果",
+                            metadata={"source_path": "baseline_dense.pdf"},
+                        )
+                    ]
+                return [
+                    RetrievalResult(
+                        chunk_id="rewrite_dense",
+                        score=0.92,
+                        text="rewrite dense 结果",
+                        metadata={"source_path": "rewrite_dense.pdf", "company_name": "广联达"},
+                    )
+                ]
+
+        class TrackingSparseRetriever:
+            def __init__(self):
+                self.keyword_calls = []
+
+            def retrieve(self, keywords, top_k=10, collection=None, filters=None, trace=None):
+                self.keyword_calls.append((keywords, filters))
+                if keywords == ["增长潜力"]:
+                    return [
+                        RetrievalResult(
+                            chunk_id="baseline_sparse",
+                            score=7.2,
+                            text="基线 sparse 结果",
+                            metadata={"source_path": "baseline_sparse.pdf"},
+                        )
+                    ]
+                return [
+                    RetrievalResult(
+                        chunk_id="rewrite_sparse",
+                        score=8.4,
+                        text="rewrite sparse 结果",
+                        metadata={"source_path": "rewrite_sparse.pdf", "company_name": "广联达"},
+                    )
+                ]
+
+        dense = TrackingDenseRetriever()
+        sparse = TrackingSparseRetriever()
+        hybrid = HybridSearch(
+            query_processor=RewriteAwareProcessor(),
+            dense_retriever=dense,
+            sparse_retriever=sparse,
+            fusion=rrf_fusion,
+        )
+
+        results = hybrid.search("怎么看增长潜力", top_k=10)
+        chunk_ids = {item.chunk_id for item in results}
+
+        assert dense.queries == [
+            ("怎么看增长潜力", {}),
+            ("广联达 2024 盈利预测", {"company_name": "广联达", "intent": "forecast"}),
+        ]
+        assert sparse.keyword_calls == [
+            (["增长潜力"], {}),
+            (["广联达", "盈利预测"], {"company_name": "广联达", "intent": "forecast"}),
+        ]
+        assert chunk_ids >= {
+            "baseline_dense",
+            "baseline_sparse",
+            "rewrite_dense",
+            "rewrite_sparse",
+        }
     
     def test_search_calls_both_retrievers(
         self,

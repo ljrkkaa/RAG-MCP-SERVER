@@ -1,0 +1,30 @@
+请从下面的财报/研报片段中抽取结构化元数据，严格输出 JSON。
+
+要求：
+1. 只抽取有证据支持的字段，无法确认就输出空字符串。
+2. 不要编造公司、日期、券商或报告类型。
+3. `evidence` 字段里为每个关键字段放入原文中的最短证据片段。
+4. `doc_profile` 用一句话概括文档主题，保持客观。
+
+输入来源：
+- source_path: {source_path}
+- document_title: {document_title}
+- chunk_text:
+{chunk_text}
+
+输出 JSON schema：
+{
+  "company_name": "",
+  "report_date": "",
+  "report_type": "",
+  "broker_name": "",
+  "document_title": "",
+  "doc_profile": "",
+  "evidence": {
+    "company_name": "",
+    "report_date": "",
+    "report_type": "",
+    "broker_name": "",
+    "document_title": ""
+  }
+}

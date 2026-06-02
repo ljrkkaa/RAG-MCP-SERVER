@@ -1,0 +1,17 @@
+{
+  "status": "blocked",
+  "blocked_experiments": [
+    "E5M-H2",
+    "E5M-H4"
+  ],
+  "reason": "Configured query rewrite would send workspace queries/prompts to a non-local service (provider=openai, model=qwen-plus, base_url=https://dashscope.aliyuncs.com/compatible-mode/v1) and execution is policy-blocked.",
+  "blocked_reasons": {
+    "E5M-H2": "Configured query rewrite would send workspace queries/prompts to a non-local service (provider=openai, model=qwen-plus, base_url=https://dashscope.aliyuncs.com/compatible-mode/v1) and execution is policy-blocked.",
+    "E5M-H4": "Configured query rewrite would send workspace queries/prompts to a non-local service (provider=openai, model=qwen-plus, base_url=https://dashscope.aliyuncs.com/compatible-mode/v1) and execution is policy-blocked."
+  },
+  "completed_experiments": [
+    "E5M-H0",
+    "E5M-H1",
+    "E5M-H3"
+  ]
+}

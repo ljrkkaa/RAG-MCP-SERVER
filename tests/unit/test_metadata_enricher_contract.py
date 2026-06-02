@@ -179,6 +179,189 @@ class TestRuleBasedEnrichment:
         assert result[0].metadata['summary'] == ""
         assert result[0].metadata['tags'] == []
 
+    def test_extract_financial_report_metadata_from_filename_and_text(
+        self, mock_settings_llm_disabled
+    ):
+        """Should derive generic financial metadata from inherited metadata and chunk text."""
+        chunk = Chunk(
+            id="chunk_finance_001",
+            text=(
+                "<!-- page: 12 -->\n"
+                "# 盈利预测\n\n"
+                "广联达2024年一季度收入增长稳健。中信证券预计利润率改善。"
+            ),
+            metadata={
+                "source_path": "/tmp/广联达-2024-03-31-公司深度-中信证券.pdf",
+                "title": "广联达：数字建筑平台龙头，盈利能力持续修复",
+            },
+            source_ref="doc_finance",
+        )
+        enricher = MetadataEnricher(mock_settings_llm_disabled)
+
+        result = enricher.transform([chunk])
+        metadata = result[0].metadata
+
+        assert metadata["company_name"] == "广联达"
+        assert metadata["report_date"] == "2024-03-31"
+        assert metadata["report_type"] == "公司深度"
+        assert metadata["broker_name"] == "中信证券"
+        assert metadata["document_title"] == "广联达：数字建筑平台龙头，盈利能力持续修复"
+        assert metadata["section_title"] == "盈利预测"
+        assert metadata["page_num"] == 12
+        assert metadata["metadata_schema_version"] == "financial_report_metadata_v1"
+        assert metadata["metadata_extractor_provider"] == "rule"
+        assert metadata["metadata_evidence"]["company_name"]
+        assert metadata["metadata_evidence"]["report_date"]
+        assert metadata["doc_profile"]
+
+    def test_financial_llm_json_without_evidence_clears_unsafe_fields(
+        self, mock_settings_llm_enabled, sample_chunk_simple, temp_prompt_file
+    ):
+        """Should not persist unsupported structured fields without evidence in source text."""
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"company_name\": \"不存在公司\", "
+            "\"report_date\": \"2024-03-31\", "
+            "\"report_type\": \"公司深度\", "
+            "\"broker_name\": \"未知券商\", "
+            "\"document_title\": \"不存在标题\", "
+            "\"doc_profile\": \"候选摘要\", "
+            "\"evidence\": {"
+            "\"company_name\": \"不存在公司\", "
+            "\"report_date\": \"2024-03-31\", "
+            "\"report_type\": \"公司深度\", "
+            "\"broker_name\": \"未知券商\", "
+            "\"document_title\": \"不存在标题\""
+            "}"
+            "}"
+        )
+        mock_settings_llm_enabled.ingestion.metadata_enricher = {
+            "use_llm": True,
+            "schema_version": "financial_report_metadata_v1",
+        }
+
+        enricher = MetadataEnricher(
+            mock_settings_llm_enabled,
+            llm=mock_llm,
+            prompt_path=temp_prompt_file,
+        )
+
+        result = enricher.transform([sample_chunk_simple])
+        metadata = result[0].metadata
+
+        assert metadata["company_name"] in {"", "未明确"}
+        assert metadata["broker_name"] in {"", "未明确"}
+        assert metadata["document_title"]
+        assert metadata["doc_profile"]
+
+    def test_llm_semantic_fields_override_rule_when_evidence_valid(
+        self, mock_settings_llm_enabled, temp_prompt_file
+    ):
+        """Should let LLM override semantic financial fields when evidence is grounded."""
+        chunk = Chunk(
+            id="chunk_finance_llm_override",
+            text=(
+                "<!-- page: 3 -->\n"
+                "# 核心观点\n\n"
+                "伊利股份发布2024年03月31日财报点评。"
+                "华泰证券认为公司经营韧性较强。"
+            ),
+            metadata={
+                "source_path": "/tmp/公司研究伊利股份-22022246-更新报告-据华经产业研究院.pdf",
+                "title": "公司研究伊利股份：平台化发展未来可期",
+            },
+            source_ref="finance.pdf#3",
+        )
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"company_name\": \"伊利股份\", "
+            "\"report_date\": \"2024-03-31\", "
+            "\"report_type\": \"财报点评\", "
+            "\"broker_name\": \"华泰证券\", "
+            "\"document_title\": \"伊利股份：平台化发展未来可期\", "
+            "\"doc_profile\": \"伊利股份 2024-03-31 财报点评，华泰证券覆盖。\", "
+            "\"evidence\": {"
+            "\"company_name\": \"伊利股份\", "
+            "\"report_date\": \"2024年03月31日\", "
+            "\"report_type\": \"财报点评\", "
+            "\"broker_name\": \"华泰证券\", "
+            "\"document_title\": \"伊利股份：平台化发展未来可期\""
+            "}"
+            "}"
+        )
+
+        enricher = MetadataEnricher(
+            mock_settings_llm_enabled,
+            llm=mock_llm,
+            prompt_path=temp_prompt_file,
+        )
+
+        result = enricher.transform([chunk])
+        metadata = result[0].metadata
+
+        assert metadata["company_name"] == "伊利股份"
+        assert metadata["report_date"] == "2024-03-31"
+        assert metadata["report_type"] == "财报点评"
+        assert metadata["doc_profile"] == "伊利股份 2024-03-31 财报点评，华泰证券覆盖。"
+        assert metadata["section_title"] == "核心观点"
+        assert metadata["page_num"] == 3
+        assert metadata["metadata_extractor_provider"] == "rule+llm"
+
+    def test_llm_broker_and_title_require_evidence_validation(
+        self, mock_settings_llm_enabled, temp_prompt_file
+    ):
+        """Should reject unsupported LLM broker/title and keep safe rule values."""
+        chunk = Chunk(
+            id="chunk_finance_llm_validate",
+            text=(
+                "<!-- page: 8 -->\n"
+                "# 投资建议\n\n"
+                "广联达2024年03月31日公司深度。中信证券维持积极判断。"
+            ),
+            metadata={
+                "source_path": "/tmp/广联达-2024-03-31-公司深度-中信证券.pdf",
+                "title": "广联达：数字建筑平台龙头，盈利能力持续修复",
+            },
+            source_ref="finance.pdf#8",
+        )
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "{"
+            "\"company_name\": \"广联达\", "
+            "\"report_date\": \"2024-03-31\", "
+            "\"report_type\": \"公司深度\", "
+            "\"broker_name\": \"张三分析师\", "
+            "\"document_title\": \"[Table_Rank] 评级：买入\", "
+            "\"doc_profile\": \"广联达 2024-03-31 公司深度。\", "
+            "\"evidence\": {"
+            "\"company_name\": \"广联达\", "
+            "\"report_date\": \"2024年03月31日\", "
+            "\"report_type\": \"公司深度\", "
+            "\"broker_name\": \"张三分析师\", "
+            "\"document_title\": \"[Table_Rank] 评级：买入\""
+            "}"
+            "}"
+        )
+
+        enricher = MetadataEnricher(
+            mock_settings_llm_enabled,
+            llm=mock_llm,
+            prompt_path=temp_prompt_file,
+        )
+
+        result = enricher.transform([chunk])
+        metadata = result[0].metadata
+
+        assert metadata["broker_name"] == "中信证券"
+        assert metadata["document_title"] == "广联达：数字建筑平台龙头，盈利能力持续修复"
+        assert metadata["company_name"] == "广联达"
+        assert metadata["report_date"] == "2024-03-31"
+        assert metadata["report_type"] == "公司深度"
+        assert metadata["section_title"] == "投资建议"
+        assert metadata["page_num"] == 8
+
 
 # ============================================================================
 # Transform Pipeline Tests
@@ -329,6 +512,41 @@ class TestLLMEnhancement:
         assert trace.get_stage_data('llm_enrich') is not None
         assert trace.get_stage_data('metadata_enricher') is not None
 
+    def test_llm_prompt_sanitizes_image_placeholders(
+        self, mock_settings_llm_enabled, temp_prompt_file
+    ):
+        """Should remove image placeholder noise before sending text to the LLM."""
+        chunk = Chunk(
+            id="chunk_img_noise",
+            text=(
+                "[IMAGE: img_001]\n\n"
+                "公司聚焦数字能源业务。\n\n"
+                "[IMAGE: img_002]\n"
+                "2024年收入保持增长。"
+            ),
+            metadata={"source_path": "report.json", "title": "某公司研究报告"},
+            source_ref="report#1",
+        )
+        mock_llm = Mock()
+        mock_llm.chat.return_value = (
+            "Title: 某公司数字能源业务\n"
+            "Summary: 分析公司数字能源业务与收入增长。\n"
+            "Tags: 数字能源, 收入增长"
+        )
+
+        enricher = MetadataEnricher(
+            mock_settings_llm_enabled,
+            llm=mock_llm,
+            prompt_path=temp_prompt_file
+        )
+
+        enricher.transform([chunk])
+
+        sent_prompt = mock_llm.chat.call_args.args[0][0].content
+        assert "[IMAGE:" not in sent_prompt
+        assert "公司聚焦数字能源业务" in sent_prompt
+        assert "2024年收入保持增长" in sent_prompt
+
 
 # ============================================================================
 # Prompt Loading Tests
@@ -370,6 +588,18 @@ class TestPromptLoading:
         
         with pytest.raises(FileNotFoundError):
             enricher._load_prompt()
+
+    def test_prompt_path_from_settings_is_honored(self, mock_settings_llm_enabled, temp_prompt_file):
+        """Should read prompt path from metadata enricher config when not passed explicitly."""
+        mock_settings_llm_enabled.ingestion.metadata_enricher = {
+            "use_llm": True,
+            "prompt_path": temp_prompt_file,
+        }
+        enricher = MetadataEnricher(mock_settings_llm_enabled)
+
+        prompt = enricher._load_prompt()
+
+        assert prompt.startswith("Analyze this text:")
 
 
 # ============================================================================
@@ -485,6 +715,43 @@ class TestResponseParsing:
         assert metadata['title'] == "Just a Title"
         assert metadata['summary']  # Should have fallback
         assert isinstance(metadata['tags'], list)
+
+    def test_parse_fenced_json_financial_response(self, mock_settings_llm_disabled):
+        """Should parse JSON payloads wrapped in markdown fences."""
+        enricher = MetadataEnricher(mock_settings_llm_disabled)
+
+        response = (
+            "```json\n"
+            "{\n"
+            '  "company_name": "广联达",\n'
+            '  "report_date": "2024-03-31",\n'
+            '  "report_type": "公司深度",\n'
+            '  "broker_name": "中信证券",\n'
+            '  "document_title": "广联达：数字建筑平台龙头",\n'
+            '  "doc_profile": "分析广联达数字建筑平台业务与盈利修复。",\n'
+            '  "tags": ["数字建筑", "SaaS"],\n'
+            '  "evidence": {\n'
+            '    "company_name": "广联达",\n'
+            '    "report_date": "2024年03月31日",\n'
+            '    "report_type": "公司深度",\n'
+            '    "broker_name": "中信证券",\n'
+            '    "document_title": "广联达：数字建筑平台龙头"\n'
+            "  }\n"
+            "}\n"
+            "```"
+        )
+
+        metadata = enricher._parse_llm_response(
+            response,
+            source_text="广联达2024年03月31日公司深度。中信证券覆盖。",
+            source_metadata={"title": "广联达：数字建筑平台龙头"},
+        )
+
+        assert metadata["title"] == "广联达：数字建筑平台龙头"
+        assert metadata["summary"] == "分析广联达数字建筑平台业务与盈利修复。"
+        assert metadata["tags"] == ["数字建筑", "SaaS"]
+        assert metadata["company_name"] == "广联达"
+        assert metadata["broker_name"] == "中信证券"
     
     def test_parse_malformed_response(self, mock_settings_llm_disabled):
         """Should handle malformed response."""

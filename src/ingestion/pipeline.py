@@ -422,12 +422,21 @@ class IngestionPipeline:
             chunks = self.contextual_index_text_builder.transform(chunks)
             contextualized = sum(1 for c in chunks if c.metadata.get("index_text"))
             logger.info(f"      Chunks with index_text: {contextualized}")
+            chunks, dropped_empty_chunk_ids = self._drop_empty_chunks(chunks)
+            if dropped_empty_chunk_ids:
+                logger.warning(
+                    "      Dropped %d whitespace-only chunks before encoding",
+                    len(dropped_empty_chunk_ids),
+                )
+            if not chunks:
+                raise ValueError("All chunks became empty after transform pipeline")
             
             stages["transform"] = {
                 "chunk_refiner": {"llm": refined_by_llm, "rule": refined_by_rule},
                 "metadata_enricher": {"llm": enriched_by_llm, "rule": enriched_by_rule},
                 "image_captioner": {"captioned_chunks": captioned},
                 "contextual_index_text": {"contextualized_chunks": contextualized},
+                "dropped_empty_chunks": dropped_empty_chunk_ids,
             }
             _elapsed_transform = (time.monotonic() - _t0_transform) * 1000.0
             if trace is not None:
@@ -453,6 +462,7 @@ class IngestionPipeline:
                         }
                         for c in chunks
                     ],
+                    "dropped_empty_chunk_ids": dropped_empty_chunk_ids,
                 }, elapsed_ms=_elapsed_transform)
             
             # ─────────────────────────────────────────────────────────────
@@ -635,6 +645,19 @@ class IngestionPipeline:
     def close(self) -> None:
         """Clean up resources."""
         self.image_storage.close()
+
+    @staticmethod
+    def _drop_empty_chunks(chunks: List[Any]) -> tuple[List[Any], List[str]]:
+        """Drop transform-produced empty chunks before encoding and storage."""
+        filtered: List[Any] = []
+        dropped: List[str] = []
+        for chunk in chunks:
+            text = getattr(chunk, "text", "")
+            if text and str(text).strip():
+                filtered.append(chunk)
+            else:
+                dropped.append(str(getattr(chunk, "id", "")))
+        return filtered, dropped
 
 
 def run_pipeline(

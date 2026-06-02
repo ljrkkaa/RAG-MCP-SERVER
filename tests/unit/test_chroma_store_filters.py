@@ -7,4 +7,9 @@ def test_build_where_clause_preserves_in_operator() -> None:
         {"doc_id": {"$in": ["doc_a", "doc_b"]}, "collection": "demo"},
     )
 
-    assert where == {"doc_id": {"$in": ["doc_a", "doc_b"]}, "collection": "demo"}
+    assert where == {
+        "$and": [
+            {"doc_id": {"$in": ["doc_a", "doc_b"]}},
+            {"collection": "demo"},
+        ]
+    }

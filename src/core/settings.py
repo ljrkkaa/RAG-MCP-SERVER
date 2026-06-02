@@ -221,7 +221,7 @@ class RetrievalSettings:
 @dataclass(frozen=True)
 class HierarchicalRetrievalDataSourceSettings:
     kind: str = "mineru_cache"
-    cache_root: str = "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    cache_root: str = "./data/mineru"
     method_dir: str = "hybrid_auto"
     run_mineru_when_cache_missing: bool = False
 
@@ -229,7 +229,7 @@ class HierarchicalRetrievalDataSourceSettings:
 @dataclass(frozen=True)
 class HierarchicalRetrievalDocStageSettings:
     enabled: bool = True
-    collection_name: str = "aisumercamp_docs"
+    collection_name: str = "docs"
     top_k: int = 10
     min_profile_length: int = 120
     extractor_mode: str = "rule_first"
@@ -276,6 +276,27 @@ class RerankSettings:
     provider: str
     model: str
     top_k: int
+    score_blend: bool = False
+    retrieval_weight: float = 0.35
+    rerank_weight: float = 0.45
+    metadata_weight: float = 0.20
+    timeout: float = 30.0
+    fallback_on_error: bool = True
+
+
+@dataclass(frozen=True)
+class QueryRewriteSettings:
+    enabled: bool = False
+    trigger_mode: str = "controlled_v1"
+    provider: str = "openai"
+    model: str = ""
+    base_url: Optional[str] = None
+    api_key_env: str = "OPENAI_API_KEY"
+    temperature: float = 0.0
+    max_tokens: int = 1024
+    prompt_path: str = "config/prompts/query_rewrite.txt"
+    max_sub_queries: int = 2
+    min_query_chars_for_skip: int = 24
 
 
 @dataclass(frozen=True)
@@ -331,6 +352,7 @@ class Settings:
     ingestion: Optional[IngestionSettings] = None
     vision_llm: Optional[VisionLLMSettings] = None
     hierarchical_retrieval: Optional[HierarchicalRetrievalSettings] = None
+    query_rewrite: Optional[QueryRewriteSettings] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Settings":
@@ -345,6 +367,7 @@ class Settings:
         evaluation = _require_mapping(data, "evaluation", "settings")
         observability = _require_mapping(data, "observability", "settings")
         hierarchical_retrieval_settings = None
+        query_rewrite_settings = None
 
         ingestion_settings = None
         if "ingestion" in data:
@@ -409,12 +432,7 @@ class Settings:
                 enabled=bool(hierarchical.get("enabled", False)),
                 data_source=HierarchicalRetrievalDataSourceSettings(
                     kind=str(data_source.get("kind", "mineru_cache")),
-                    cache_root=str(
-                        data_source.get(
-                            "cache_root",
-                            "./data/mineru/aisumercamp_qwen3e06b_mineru",
-                        )
-                    ),
+                    cache_root=str(data_source.get("cache_root", "./data/mineru")),
                     method_dir=str(data_source.get("method_dir", "hybrid_auto")),
                     run_mineru_when_cache_missing=bool(
                         data_source.get("run_mineru_when_cache_missing", False)
@@ -422,9 +440,7 @@ class Settings:
                 ),
                 doc_stage=HierarchicalRetrievalDocStageSettings(
                     enabled=bool(doc_stage.get("enabled", True)),
-                    collection_name=str(
-                        doc_stage.get("collection_name", "aisumercamp_docs")
-                    ),
+                    collection_name=str(doc_stage.get("collection_name", "docs")),
                     top_k=int(doc_stage.get("top_k", 10)),
                     min_profile_length=int(doc_stage.get("min_profile_length", 120)),
                     extractor_mode=str(doc_stage.get("extractor_mode", "rule_first")),
@@ -432,15 +448,8 @@ class Settings:
                     fallback_source_chars=int(doc_stage.get("fallback_source_chars", 2000)),
                     llm={
                         "provider": str(doc_stage_llm.get("provider", "ollama")),
-                        "model": str(
-                            doc_stage_llm.get(
-                                "model",
-                                "qcwind/qwen3-8b-instruct-Q4-K-M",
-                            )
-                        ),
-                        "base_url": str(
-                            doc_stage_llm.get("base_url", "http://localhost:11436")
-                        ),
+                        "model": str(doc_stage_llm.get("model", "")),
+                        "base_url": doc_stage_llm.get("base_url"),
                         "temperature": float(doc_stage_llm.get("temperature", 0.0)),
                         "max_tokens": int(doc_stage_llm.get("max_tokens", 2048)),
                     },
@@ -464,6 +473,26 @@ class Settings:
                             True,
                         )
                     ),
+                ),
+            )
+
+        if "query_rewrite" in data:
+            query_rewrite = _require_mapping(data, "query_rewrite", "settings")
+            query_rewrite_settings = QueryRewriteSettings(
+                enabled=bool(query_rewrite.get("enabled", False)),
+                trigger_mode=str(query_rewrite.get("trigger_mode", "controlled_v1")),
+                provider=str(query_rewrite.get("provider", "openai")),
+                model=str(query_rewrite.get("model", "")),
+                base_url=query_rewrite.get("base_url"),
+                api_key_env=str(query_rewrite.get("api_key_env", "OPENAI_API_KEY")),
+                temperature=float(query_rewrite.get("temperature", 0.0)),
+                max_tokens=int(query_rewrite.get("max_tokens", 1024)),
+                prompt_path=str(
+                    query_rewrite.get("prompt_path", "config/prompts/query_rewrite.txt")
+                ),
+                max_sub_queries=int(query_rewrite.get("max_sub_queries", 2)),
+                min_query_chars_for_skip=int(
+                    query_rewrite.get("min_query_chars_for_skip", 24)
                 ),
             )
 
@@ -511,6 +540,12 @@ class Settings:
                 provider=_require_str(rerank, "provider", "rerank"),
                 model=_require_str(rerank, "model", "rerank"),
                 top_k=_require_int(rerank, "top_k", "rerank"),
+                score_blend=bool(rerank.get("score_blend", False)),
+                retrieval_weight=float(rerank.get("retrieval_weight", 0.35)),
+                rerank_weight=float(rerank.get("rerank_weight", 0.45)),
+                metadata_weight=float(rerank.get("metadata_weight", 0.20)),
+                timeout=float(rerank.get("timeout", 30.0)),
+                fallback_on_error=bool(rerank.get("fallback_on_error", True)),
             ),
             evaluation=EvaluationSettings(
                 enabled=_require_bool(evaluation, "enabled", "evaluation"),
@@ -526,6 +561,7 @@ class Settings:
             ingestion=ingestion_settings,
             vision_llm=vision_llm_settings,
             hierarchical_retrieval=hierarchical_retrieval_settings,
+            query_rewrite=query_rewrite_settings,
         )
 
         return settings

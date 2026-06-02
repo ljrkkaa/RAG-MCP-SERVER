@@ -284,6 +284,35 @@ def test_load_settings_with_hierarchical_retrieval_block(tmp_path: Path) -> None
     assert settings.hierarchical_retrieval.fallback.allow_global_chunk_search_when_doc_stage_empty
 
 
+def test_load_settings_with_query_rewrite_block(tmp_path: Path) -> None:
+    config = _base_settings_yaml()
+    config += """
+    query_rewrite:
+      enabled: true
+      trigger_mode: controlled_v1
+      provider: openai
+      model: qwen-plus
+      base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_key_env: DASHSCOPE_API_KEY
+      temperature: 0.0
+      max_tokens: 1024
+      prompt_path: config/prompts/query_rewrite_financial_rag.txt
+      max_sub_queries: 2
+      min_query_chars_for_skip: 24
+    """
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    settings = load_settings(settings_path)
+
+    assert settings.query_rewrite is not None
+    assert settings.query_rewrite.enabled is True
+    assert settings.query_rewrite.model == "qwen-plus"
+    assert settings.query_rewrite.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert settings.query_rewrite.max_sub_queries == 2
+    assert settings.query_rewrite.min_query_chars_for_skip == 24
+
+
 def test_load_settings_with_non_mapping_semantic_chunking_raises_error(
     tmp_path: Path,
 ) -> None:

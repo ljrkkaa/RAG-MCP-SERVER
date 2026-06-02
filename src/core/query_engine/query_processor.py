@@ -2,95 +2,66 @@
 
 This module provides query preprocessing functionality including:
 - Keyword extraction using rule-based tokenization
-- Stopword filtering for Chinese and English
+- Optional stopword filtering (configured externally via settings)
 - Filter parsing from query syntax (e.g., "collection:docs")
 - Query normalization and cleaning
+- Optional LLM-based query rewriting
 
 Design Principles:
 - Rule-based first: Use simple, deterministic rules for reliability
-- Language-aware: Support both Chinese and English queries
+- LLM-augmented: Complex tasks (rewrite, intent) delegated to LLM
 - Extensible: Easy to add synonym expansion or LLM-based processing later
-- Configuration-driven: Stopwords and patterns configurable via settings
+- Configuration-driven: All parameters configurable via settings
 """
 
+import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Set
 
 import jieba
 
+from src.libs.llm.base_llm import BaseLLM, Message
 from src.core.types import ProcessedQuery
 
 
-# Default stopwords for Chinese
-CHINESE_STOPWORDS: Set[str] = {
-    # 疑问词
-    "如何", "怎么", "怎样", "什么", "哪个", "哪些", "为什么", "为何",
-    "谁", "多少", "几", "是否", "能否", "可否",
-    # 助词
-    "的", "地", "得", "了", "着", "过", "吗", "呢", "吧", "啊", "呀",
-    # 介词/连词
-    "在", "于", "和", "与", "或", "及", "并", "而", "但", "但是",
-    "因为", "所以", "如果", "那么", "虽然", "然而",
-    # 代词
-    "我", "你", "他", "她", "它", "我们", "你们", "他们", "这", "那",
-    "这个", "那个", "这些", "那些", "这里", "那里",
-    # 副词
-    "很", "非常", "特别", "更", "最", "都", "也", "还", "又", "再",
-    "已", "已经", "正在", "将", "会", "能", "可以", "应该", "必须",
-    # 动词(通用)
-    "是", "有", "做", "进行", "使用", "通过",
-    # 量词
-    "个", "种", "类",
-    # 标点等
-    "？", "。", "！", "，", "、",
-}
-
-# Default stopwords for English
-ENGLISH_STOPWORDS: Set[str] = {
-    # Articles
-    "a", "an", "the",
-    # Prepositions
-    "in", "on", "at", "to", "for", "of", "with", "by", "from", "as",
-    "into", "about", "through", "between", "after", "before",
-    # Conjunctions
-    "and", "or", "but", "if", "then", "because", "while", "although",
-    # Pronouns
-    "i", "you", "he", "she", "it", "we", "they", "this", "that",
-    "these", "those", "what", "which", "who", "whom", "whose",
-    # Auxiliary verbs
-    "is", "am", "are", "was", "were", "be", "been", "being",
-    "have", "has", "had", "do", "does", "did", "will", "would",
-    "could", "should", "may", "might", "must", "can",
-    # Common verbs
-    "get", "use", "make",
-    # Question words
-    "how", "why", "when", "where",
-    # Others
-    "not", "no", "yes", "so", "very", "just", "also", "too",
-}
-
-# Combined default stopwords
-DEFAULT_STOPWORDS: Set[str] = CHINESE_STOPWORDS | ENGLISH_STOPWORDS
-
 # Pattern for filter syntax: key:value
 FILTER_PATTERN: Pattern = re.compile(r'(\w+):([^\s]+)')
+CHINESE_STOPWORDS: Set[str] = {
+    "的", "了", "和", "是", "在", "与", "及", "请", "问", "如何", "什么", "哪些",
+}
+ENGLISH_STOPWORDS: Set[str] = {
+    "a", "an", "and", "are", "for", "how", "in", "is", "of", "on", "or", "the",
+    "to", "what", "which",
+}
+DEFAULT_STOPWORDS: Set[str] = CHINESE_STOPWORDS | ENGLISH_STOPWORDS
 
 
 @dataclass
 class QueryProcessorConfig:
     """Configuration for QueryProcessor.
-    
+
     Attributes:
-        stopwords: Set of words to filter out
-        min_keyword_length: Minimum length for a keyword to be included
-        max_keywords: Maximum number of keywords to extract
-        enable_filter_parsing: Whether to parse filter syntax from query
+        stopwords: Set of words to filter out. Empty by default; populate via
+            settings (e.g. from a stopwords file) when needed.
+        min_keyword_length: Minimum length for a keyword to be included.
+        max_keywords: Maximum number of keywords to extract.
+        enable_filter_parsing: Whether to parse filter syntax from query.
+        allowed_filter_keys: Whitelist of metadata filter keys accepted from
+            LLM rewrite output. None means accept all keys.
+        rewrite_enabled: Whether to enable LLM-based query rewriting.
+        max_sub_queries: Maximum number of sub-queries to generate.
+        prompt_path: Path to the rewrite prompt template file.
     """
-    stopwords: Set[str] = field(default_factory=lambda: DEFAULT_STOPWORDS.copy())
+    stopwords: Set[str] = field(default_factory=lambda: set(DEFAULT_STOPWORDS))
     min_keyword_length: int = 1
     max_keywords: int = 20
     enable_filter_parsing: bool = True
+    allowed_filter_keys: Optional[Set[str]] = None
+    rewrite_enabled: bool = False
+    max_sub_queries: int = 2
+    prompt_path: str = ""
 
 
 class QueryProcessor:
@@ -106,15 +77,25 @@ class QueryProcessor:
         ['配置', 'Azure', 'OpenAI']
     """
     
-    def __init__(self, config: Optional[QueryProcessorConfig] = None):
+    def __init__(
+        self,
+        config: Optional[QueryProcessorConfig] = None,
+        llm: Optional[BaseLLM] = None,
+    ):
         """Initialize QueryProcessor.
         
         Args:
             config: Optional configuration. Uses defaults if not provided.
         """
         self.config = config or QueryProcessorConfig()
+        self.llm = llm
+        self._prompt_template: Optional[str] = None
     
-    def process(self, query: str) -> ProcessedQuery:
+    def process(
+        self,
+        query: str,
+        retrieval_diagnostics: Optional[Dict[str, Any]] = None,
+    ) -> ProcessedQuery:
         """Process a user query into structured format.
         
         Args:
@@ -127,7 +108,8 @@ class QueryProcessor:
             return ProcessedQuery(
                 original_query=query or "",
                 keywords=[],
-                filters={}
+                filters={},
+                retrieval_diagnostics=retrieval_diagnostics or {},
             )
         
         # Normalize query
@@ -135,18 +117,146 @@ class QueryProcessor:
         
         # Extract filters from query (e.g., "collection:docs")
         filters, query_without_filters = self._extract_filters(normalized)
+        original_tokens = self._tokenize(query_without_filters)
+        original_keywords = self._filter_keywords(original_tokens)
+
+        rewrite_result = self._maybe_rewrite(
+            query=normalized,
+            query_without_filters=query_without_filters,
+            current_filters=filters,
+            retrieval_diagnostics=retrieval_diagnostics or {},
+        )
+        working_sparse_query = rewrite_result.get("sparse_query", query_without_filters)
+        rewrite_filters = rewrite_result.get("metadata_filters", {})
+        query_intent = str(
+            rewrite_result.get("query_intent")
+            or rewrite_filters.get("intent")
+            or "general"
+        )
+        merged_filters = {**filters, **rewrite_filters}
         
-        # Tokenize and extract keywords
-        tokens = self._tokenize(query_without_filters)
-        
-        # Filter stopwords and apply constraints
-        keywords = self._filter_keywords(tokens)
+        rewrite_tokens = self._tokenize(working_sparse_query)
+        rewrite_keywords = self._filter_keywords(rewrite_tokens)
         
         return ProcessedQuery(
             original_query=query,
-            keywords=keywords,
-            filters=filters
+            original_keywords=original_keywords,
+            original_filters=filters,
+            keywords=original_keywords,
+            filters=merged_filters,
+            dense_query=rewrite_result.get("dense_query", query_without_filters),
+            sparse_query=working_sparse_query,
+            rewrite_keywords=rewrite_keywords,
+            rewrite_applied=bool(rewrite_result.get("rewrite_applied", False)),
+            rewrite_reason=str(rewrite_result.get("reason", "")),
+            rewrite_metadata_filters=rewrite_filters,
+            sub_queries=rewrite_result.get("sub_queries", []),
+            query_intent=query_intent,
+            retrieval_diagnostics=retrieval_diagnostics or {},
         )
+
+    def _maybe_rewrite(
+        self,
+        query: str,
+        query_without_filters: str,
+        current_filters: Dict[str, Any],
+        retrieval_diagnostics: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        if not self.config.rewrite_enabled or self.llm is None:
+            return {
+                "dense_query": query_without_filters,
+                "sparse_query": query_without_filters,
+                "metadata_filters": {},
+                "sub_queries": [],
+                "query_intent": "general",
+                "reason": "",
+                "rewrite_applied": False,
+            }
+
+        payload = self._call_rewrite_llm(
+            query_without_filters,
+            current_filters,
+            retrieval_diagnostics,
+        )
+        if not payload.get("rewrite_needed"):
+            return {
+                "dense_query": query_without_filters,
+                "sparse_query": query_without_filters,
+                "metadata_filters": {},
+                "sub_queries": [],
+                "query_intent": str(
+                    payload.get("intent")
+                    or (payload.get("metadata_filters") or {}).get("intent")
+                    or "general"
+                ),
+                "reason": str(payload.get("reason", "")),
+                "rewrite_applied": False,
+            }
+
+        metadata_filters = payload.get("metadata_filters") if isinstance(
+            payload.get("metadata_filters"), dict
+        ) else {}
+        allowed_filter_keys = self.config.allowed_filter_keys
+        sanitized_filters = {
+            key: value
+            for key, value in metadata_filters.items()
+            if (allowed_filter_keys is None or key in allowed_filter_keys)
+            and isinstance(value, str) and value.strip()
+        }
+        sub_queries = payload.get("sub_queries") if isinstance(payload.get("sub_queries"), list) else []
+        sub_queries = [str(item).strip() for item in sub_queries if str(item).strip()][: self.config.max_sub_queries]
+        return {
+            "dense_query": str(payload.get("dense_query") or query_without_filters).strip(),
+            "sparse_query": str(payload.get("sparse_query") or query_without_filters).strip(),
+            "metadata_filters": sanitized_filters,
+            "sub_queries": sub_queries,
+            "query_intent": str(
+                payload.get("intent")
+                or sanitized_filters.get("intent")
+                or "general"
+            ),
+            "reason": str(payload.get("reason", "")),
+            "rewrite_applied": True,
+        }
+
+    def _call_rewrite_llm(
+        self,
+        query: str,
+        current_filters: Dict[str, Any],
+        retrieval_diagnostics: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        prompt = self._load_rewrite_prompt().format(
+            query=query,
+            current_filters=json.dumps(current_filters, ensure_ascii=False),
+            diagnostics=json.dumps(retrieval_diagnostics, ensure_ascii=False),
+        )
+        response = self.llm.chat([Message(role="user", content=prompt)])
+        content = response.content if hasattr(response, "content") else str(response)
+        try:
+            payload = json.loads(content)
+        except Exception:
+            return {"rewrite_needed": False, "reason": "invalid_json"}
+        if not isinstance(payload, dict):
+            return {"rewrite_needed": False, "reason": "invalid_payload"}
+        return payload
+
+    def _load_rewrite_prompt(self) -> str:
+        if self._prompt_template is not None:
+            return self._prompt_template
+        if self.config.prompt_path:
+            path = Path(self.config.prompt_path)
+            if path.exists():
+                self._prompt_template = path.read_text(encoding="utf-8")
+                return self._prompt_template
+        self._prompt_template = (
+            "Rewrite the RAG query into JSON with keys: "
+            "rewrite_needed (bool), dense_query (str), sparse_query (str), "
+            "metadata_filters (dict), sub_queries (list[str]), intent (str), reason (str).\n"
+            "Query: {query}\n"
+            "Current filters: {current_filters}\n"
+            "Diagnostics: {diagnostics}"
+        )
+        return self._prompt_template
     
     def _normalize(self, query: str) -> str:
         """Normalize query string.
@@ -221,14 +331,21 @@ class QueryProcessor:
             List of tokens
         """
         tokens: List[str] = []
-
-        # Use jieba to segment (handles Chinese + keeps English intact)
-        raw_tokens = jieba.lcut(text)
+        raw_tokens: List[str]
+        if any(ch.isspace() for ch in text):
+            raw_tokens = [part for part in text.split() if part.strip()]
+        else:
+            raw_tokens = jieba.lcut(text)
 
         for token in raw_tokens:
             token = token.strip()
             if not token:
                 continue
+            if ":" in token:
+                split_parts = [part.strip() for part in token.split(":") if part.strip()]
+                if len(split_parts) > 1:
+                    tokens.extend(split_parts)
+                    continue
             # Skip pure punctuation / whitespace
             if re.fullmatch(r'[\s\W]+', token, re.UNICODE):
                 continue
@@ -300,23 +417,26 @@ def create_query_processor(
     stopwords: Optional[Set[str]] = None,
     min_keyword_length: int = 1,
     max_keywords: int = 20,
-    enable_filter_parsing: bool = True
+    enable_filter_parsing: bool = True,
+    allowed_filter_keys: Optional[Set[str]] = None,
 ) -> QueryProcessor:
     """Factory function to create QueryProcessor.
-    
+
     Args:
-        stopwords: Custom stopwords set. Uses default if None.
-        min_keyword_length: Minimum keyword length
-        max_keywords: Maximum keywords to extract
-        enable_filter_parsing: Whether to parse filter syntax
-        
+        stopwords: Custom stopwords set. Defaults to empty (no filtering).
+        min_keyword_length: Minimum keyword length.
+        max_keywords: Maximum keywords to extract.
+        enable_filter_parsing: Whether to parse filter syntax.
+        allowed_filter_keys: Whitelist for LLM rewrite metadata keys. None = all.
+
     Returns:
-        Configured QueryProcessor instance
+        Configured QueryProcessor instance.
     """
     config = QueryProcessorConfig(
-        stopwords=stopwords if stopwords is not None else DEFAULT_STOPWORDS.copy(),
+        stopwords=stopwords if stopwords is not None else set(DEFAULT_STOPWORDS),
         min_keyword_length=min_keyword_length,
         max_keywords=max_keywords,
-        enable_filter_parsing=enable_filter_parsing
+        enable_filter_parsing=enable_filter_parsing,
+        allowed_filter_keys=allowed_filter_keys,
     )
     return QueryProcessor(config)

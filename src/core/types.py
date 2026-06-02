@@ -279,9 +279,20 @@ class ProcessedQuery:
     """
     
     original_query: str
+    original_keywords: List[str] = field(default_factory=list)
+    original_filters: Dict[str, Any] = field(default_factory=dict)
     keywords: List[str] = field(default_factory=list)
     filters: Dict[str, Any] = field(default_factory=dict)
     expanded_terms: List[str] = field(default_factory=list)
+    dense_query: str = ""
+    sparse_query: str = ""
+    rewrite_keywords: List[str] = field(default_factory=list)
+    rewrite_applied: bool = False
+    rewrite_reason: str = ""
+    rewrite_metadata_filters: Dict[str, Any] = field(default_factory=dict)
+    sub_queries: List[str] = field(default_factory=list)
+    query_intent: str = "general"
+    retrieval_diagnostics: Dict[str, Any] = field(default_factory=dict)
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""

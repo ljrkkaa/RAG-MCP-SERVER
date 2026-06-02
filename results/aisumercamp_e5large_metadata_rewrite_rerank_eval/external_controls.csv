@@ -1,0 +1,3 @@
+control_group,source_dir,source_file,source_experiment,status,sample_count,filename_recall@10,mrr@10,ndcg@10,context_precision@10,same_company_confusion_count,notes
+E5L-H0,results/e5large,retrieval_metrics.csv,A06B-Q1,reference_external,N/A,0.779661,0.547289,0.602041,0.304237,26,Spec 8.2 names this control E5L-H0; the source artifact uses A06B-Q1 for the E5-large hybrid baseline.
+E5H-R1,results/aisumercamp_two_collection_eval/e5large_hier_meta_union_rerank,rerank_metrics.csv,E5L-R1,reference_external,118,0.855932,0.588539,0.651904,0.363559,N/A,"Spec 8.2 names this control E5H-R1; the source artifact uses E5L-R1 in the prior two-collection rerank results. The old rerank report only exposes aggregate same_company_confusion=145, not a per-experiment scalar for E5L-R1."

@@ -48,6 +48,10 @@ class RerankConfig:
     top_k: int = 5
     timeout: float = 30.0
     fallback_on_error: bool = True
+    score_blend: bool = False
+    retrieval_weight: float = 0.35
+    rerank_weight: float = 0.45
+    metadata_weight: float = 0.20
 
 
 @dataclass
@@ -139,11 +143,33 @@ class CoreReranker:
         """
         try:
             rerank_settings = settings.rerank
+            timeout_value = getattr(rerank_settings, "timeout", 30.0) if rerank_settings else 30.0
+            if not isinstance(timeout_value, (int, float)):
+                timeout_value = 30.0
+            score_blend = getattr(rerank_settings, "score_blend", False) if rerank_settings else False
+            if not isinstance(score_blend, bool):
+                score_blend = False
+            retrieval_weight = getattr(rerank_settings, "retrieval_weight", 0.35) if rerank_settings else 0.35
+            if not isinstance(retrieval_weight, (int, float)):
+                retrieval_weight = 0.35
+            rerank_weight = getattr(rerank_settings, "rerank_weight", 0.45) if rerank_settings else 0.45
+            if not isinstance(rerank_weight, (int, float)):
+                rerank_weight = 0.45
+            metadata_weight = getattr(rerank_settings, "metadata_weight", 0.20) if rerank_settings else 0.20
+            if not isinstance(metadata_weight, (int, float)):
+                metadata_weight = 0.20
+            fallback_on_error = getattr(rerank_settings, "fallback_on_error", True) if rerank_settings else True
+            if not isinstance(fallback_on_error, bool):
+                fallback_on_error = True
             return RerankConfig(
                 enabled=bool(rerank_settings.enabled) if rerank_settings else False,
                 top_k=int(rerank_settings.top_k) if rerank_settings and hasattr(rerank_settings, 'top_k') else 5,
-                timeout=float(getattr(rerank_settings, 'timeout', 30.0)) if rerank_settings else 30.0,
-                fallback_on_error=True,
+                timeout=float(timeout_value) if rerank_settings else 30.0,
+                fallback_on_error=fallback_on_error,
+                score_blend=score_blend,
+                retrieval_weight=float(retrieval_weight),
+                rerank_weight=float(rerank_weight),
+                metadata_weight=float(metadata_weight),
             )
         except AttributeError:
             logger.warning("Missing rerank configuration, using defaults (disabled)")
@@ -217,6 +243,7 @@ class CoreReranker:
                     metadata={
                         **original.metadata,
                         "original_score": original.score,
+                        "retrieval_score": original.score,
                         "rerank_score": rerank_score,
                         "reranked": True,
                     },
@@ -227,7 +254,11 @@ class CoreReranker:
                     chunk_id=chunk_id,
                     score=candidate.get("rerank_score", candidate.get("score", 0.0)),
                     text=candidate.get("text", ""),
-                    metadata=candidate.get("metadata", {}),
+                    metadata={
+                        **candidate.get("metadata", {}),
+                        "retrieval_score": candidate.get("score", 0.0),
+                        "rerank_score": candidate.get("rerank_score", candidate.get("score", 0.0)),
+                    },
                 ))
         
         return results
@@ -296,6 +327,9 @@ class CoreReranker:
             # Convert back to RetrievalResult
             reranked_results = self._candidates_to_results(reranked_candidates, results)
             
+            if self.config.score_blend:
+                reranked_results = self._apply_metadata_score_blend(query, reranked_results)
+
             # Apply top_k limit
             final_results = reranked_results[:effective_top_k]
             
@@ -357,6 +391,83 @@ class CoreReranker:
     def reranker_type(self) -> str:
         """Get the type of the current reranker backend."""
         return self._reranker_type
+
+    def _apply_metadata_score_blend(
+        self,
+        query: str,
+        results: List[RetrievalResult],
+    ) -> List[RetrievalResult]:
+        """Blend retrieval, rerank, and metadata scores.
+
+        Metadata matching is generic: for each result, compare metadata values
+        against the ``rewrite_metadata_filters`` that the query-rewrite LLM
+        already extracted.  No domain-specific field names or heuristics live
+        here — the caller supplies filters via result.metadata["rewrite_metadata_filters"].
+        """
+        retrieval_scores = [float(r.metadata.get("retrieval_score", r.score)) for r in results]
+        rerank_scores = [float(r.metadata.get("rerank_score", r.score)) for r in results]
+        normalized_retrieval = self._normalize_scores(retrieval_scores)
+        normalized_rerank = self._normalize_scores(rerank_scores)
+
+        blended: List[RetrievalResult] = []
+        for idx, result in enumerate(results):
+            metadata_features = self._compute_metadata_features(result.metadata)
+            metadata_match_score = (
+                sum(metadata_features.values()) / len(metadata_features)
+                if metadata_features else 0.0
+            )
+            final_score = (
+                self.config.retrieval_weight * normalized_retrieval[idx]
+                + self.config.rerank_weight * normalized_rerank[idx]
+                + self.config.metadata_weight * metadata_match_score
+            )
+            blended.append(
+                RetrievalResult(
+                    chunk_id=result.chunk_id,
+                    score=final_score,
+                    text=result.text,
+                    metadata={
+                        **result.metadata,
+                        "metadata_match_features": metadata_features,
+                        "metadata_match_score": metadata_match_score,
+                        "final_score": final_score,
+                    },
+                )
+            )
+        blended.sort(key=lambda item: item.score, reverse=True)
+        return blended
+
+    def _compute_metadata_features(
+        self,
+        metadata: Dict[str, Any],
+    ) -> Dict[str, float]:
+        """Generic metadata matching against LLM-extracted rewrite filters.
+
+        Reads ``rewrite_metadata_filters`` from the chunk metadata (populated
+        by the query processor when rewrite is enabled) and scores each key
+        as a simple substring containment check against the stored metadata
+        value.  Returns an empty dict when no filters are present, causing the
+        metadata term to contribute 0 to the blend (neutral).
+        """
+        rewrite_filters: Dict[str, Any] = metadata.get("rewrite_metadata_filters") or {}
+        if not rewrite_filters:
+            return {}
+        features: Dict[str, float] = {}
+        for key, expected_value in rewrite_filters.items():
+            stored_value = str(metadata.get(key, ""))
+            expected_str = str(expected_value)
+            if stored_value and expected_str:
+                features[key] = 1.0 if expected_str in stored_value else 0.0
+        return features
+
+    def _normalize_scores(self, scores: List[float]) -> List[float]:
+        if not scores:
+            return []
+        minimum = min(scores)
+        maximum = max(scores)
+        if maximum - minimum <= 1e-9:
+            return [1.0 for _ in scores]
+        return [(score - minimum) / (maximum - minimum) for score in scores]
     
     @property
     def is_enabled(self) -> bool:

@@ -31,6 +31,8 @@ class ContextualIndexTextBuilder:
             ("company", metadata.get("company_name")),
             ("title", metadata.get("document_title") or metadata.get("title")),
             ("date", metadata.get("report_date")),
+            ("report_type", metadata.get("report_type")),
+            ("broker", metadata.get("broker_name")),
             ("section", metadata.get("section_title")),
             ("page", metadata.get("page") or metadata.get("page_num")),
             ("table", self._first_available(metadata, "table_title", "table_caption")),

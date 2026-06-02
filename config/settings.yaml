@@ -63,12 +63,12 @@ hierarchical_retrieval:
   enabled: false
   data_source:
     kind: "mineru_cache"
-    cache_root: "./data/mineru/aisumercamp_qwen3e06b_mineru"
+    cache_root: "./data/mineru"
     method_dir: "hybrid_auto"
     run_mineru_when_cache_missing: false
   doc_stage:
     enabled: true
-    collection_name: "aisumercamp_docs"
+    collection_name: "docs"
     top_k: 10
     min_profile_length: 120
     extractor_mode: "rule_first"
@@ -76,8 +76,8 @@ hierarchical_retrieval:
     fallback_source_chars: 2000
     llm:
       provider: "ollama"
-      model: "qcwind/qwen3-8b-instruct-Q4-K-M"
-      base_url: "http://localhost:11436"
+      model: ""  # Set to your local model name (e.g. qwen3:8b)
+      base_url: "http://localhost:11434"
       temperature: 0.0
       max_tokens: 2048
   chunk_stage:
@@ -94,6 +94,8 @@ rerank:
   provider: "none"  # Options: none, cross_encoder, llm
   model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   top_k: 5
+  timeout: 30.0
+  fallback_on_error: true
 
 # =============================================================================
 # Evaluation Configuration
